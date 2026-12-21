@@ -75,3 +75,6 @@ Desktop.ini
 /opencode.json
 /.opencode/
 /.agents/
+
+# Private working notes and session history, not for publication
+/local-note/
