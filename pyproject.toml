@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "RC_PROGRAMS" }]
+authors = [{ name = "John Nichie" }]
 keywords = ["media-player", "mpv", "customtkinter", "iptv", "radio", "youtube"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
