@@ -88,7 +88,9 @@ A few deliberate choices keep playback smooth there:
 - `ui/media_list.py` paints only visible rows, builds search strings lazily on
   the first search, and reads only favourite URIs from SQLite. The audio
   artwork keeps one `PhotoImage` per frame and unloads its frames while hidden;
-  `services/logos.py` caps both the total and the number of large cached logos.
+  `services/logos.py` caps both the total and the number of large cached logos;
+  its on-disk logo cache is pruned at startup (files older than 60 days, then
+  least-recently-used files until the folder fits under 150 MB).
 
 ## Layout and navigation
 

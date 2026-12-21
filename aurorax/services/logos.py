@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import time
 import urllib.request
 from collections import OrderedDict
 from pathlib import Path
@@ -36,6 +37,13 @@ _PALETTE = (
 
 
 class LogoService:
+    # Disk-cache policy for downloaded logos (data/logos). Without one the
+    # folder would grow forever; stale files are dropped at startup and the
+    # whole folder is capped, least-recently-used first.
+    cache_max_age_days = 60
+    cache_max_bytes = 150 * 1024 * 1024
+    _prune_grace_seconds = 300  # don't unlink a file a download may still write
+
     def __init__(self, tasks) -> None:
         self._tasks = tasks
         self._dir = config.data_dir() / "logos"
@@ -49,6 +57,7 @@ class LogoService:
         self._max_pending = 4  # keep background logo downloads light on slow PCs
         self._max_photos = 256  # bound RAM if the user scrolls a huge IPTV list
         self._max_large_photos = 24  # big now-playing logos are ~50x heavier
+        self._schedule_prune()
 
     # ------------------------------------------------------------------ public
     def app_icon(self, size: int = 36) -> ImageTk.PhotoImage:
@@ -94,6 +103,67 @@ class LogoService:
         return self._placeholder(item.title, size)
 
     # ---------------------------------------------------------------- internals
+    def prune_cache(
+        self,
+        max_age_days: int | None = None,
+        max_bytes: int | None = None,
+    ) -> tuple[int, int]:
+        """Delete stale and excess logo files; safe from a worker thread.
+
+        Files untouched for ``max_age_days`` go first, then the least recently
+        used ones until the folder fits in ``max_bytes``. Returns
+        ``(removed_files, freed_bytes)``.
+        """
+        age_days = self.cache_max_age_days if max_age_days is None else max_age_days
+        limit = self.cache_max_bytes if max_bytes is None else max_bytes
+        now = time.time()
+        cutoff = now - max(0, age_days) * 86_400
+        grace = now - self._prune_grace_seconds
+        try:
+            paths = list(self._dir.iterdir())
+        except OSError:
+            return (0, 0)
+
+        entries: list[tuple[float, int, Path]] = []
+        for path in paths:
+            try:
+                if not path.is_file():
+                    continue
+                info = path.stat()
+            except OSError:
+                continue
+            # atime is the last read; relatime updates it once a day at worst
+            entries.append((max(info.st_atime, info.st_mtime), info.st_size, path))
+        entries.sort(key=lambda entry: entry[0])
+        total = sum(size for _, size, _ in entries)
+
+        removed = 0
+        freed = 0
+        for last_used, size, path in entries:
+            if last_used > grace:  # freshly written, a download may still own it
+                continue
+            if last_used >= cutoff and total <= limit:
+                break
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            total -= size
+            removed += 1
+            freed += size
+        if removed:
+            log.info("Logo cache pruned: %d file(s), %.1f MB freed", removed, freed / 1_048_576)
+        return (removed, freed)
+
+    def _schedule_prune(self) -> None:
+        tasks = self._tasks
+        if tasks is None:
+            return
+        try:
+            tasks.submit(self.prune_cache, lambda _result: None, lambda _exc: None)
+        except Exception:  # noqa: BLE001 - cleanup must never block startup
+            log.debug("Could not schedule logo cache pruning", exc_info=True)
+
     def _downloaded(self, source: str, path: Path | None, on_ready) -> None:
         self._pending.discard(source)
         if path is not None and on_ready is not None:
