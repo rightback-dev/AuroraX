@@ -1,0 +1,116 @@
+import pytest
+
+from aurorax.core.formatting import format_time, natural_key
+from aurorax.core.models import (
+    MediaItem,
+    MediaKind,
+    ResolvedStream,
+    is_stream_uri,
+    kind_for_suffix,
+    kind_for_uri,
+)
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("http://example.com/stream", True),
+        ("https://example.com/live.m3u8", True),
+        ("HTTPS://EXAMPLE.COM/a.mp3", True),
+        ("rtsp://camera/feed", True),
+        ("file:///tmp/song.mp3", False),
+        ("/tmp/song.mp3", False),
+        ("relative/song.mp3", False),
+    ],
+)
+def test_is_stream_uri(uri, expected):
+    assert is_stream_uri(uri) is expected
+
+
+@pytest.mark.parametrize(
+    ("suffix", "expected"),
+    [
+        (".mp3", MediaKind.AUDIO),
+        (".FLAC", MediaKind.AUDIO),
+        (".mp4", MediaKind.VIDEO),
+        (".MKV", MediaKind.VIDEO),
+        (".m3u8", MediaKind.UNKNOWN),
+        ("", MediaKind.UNKNOWN),
+    ],
+)
+def test_kind_for_suffix(suffix, expected):
+    assert kind_for_suffix(suffix) is expected
+
+
+def test_kind_for_uri_uses_url_path_for_streams(tmp_path):
+    assert kind_for_uri("https://example.com/audio/song.mp3?token=abc") is MediaKind.AUDIO
+    assert kind_for_uri("https://example.com/video/clip.MP4") is MediaKind.VIDEO
+    assert kind_for_uri("https://example.com/live/channel.m3u8") is MediaKind.UNKNOWN
+    song = tmp_path / "track.flac"
+    assert kind_for_uri(str(song)) is MediaKind.AUDIO
+
+
+def test_media_item_from_path(tmp_path):
+    path = tmp_path / "My Song.mp3"
+    item = MediaItem.from_path(path)
+    assert item.uri == str(path)
+    assert item.title == "My Song"
+    assert item.kind is MediaKind.AUDIO
+    assert not item.is_stream
+
+    titled = MediaItem.from_path(path, title="Custom")
+    assert titled.title == "Custom"
+
+
+def test_media_item_from_uri_defaults_and_metadata(tmp_path):
+    stream = MediaItem.from_uri("https://radio.example/live", logo="https://img/logo.png",
+                                group="News", tvg_id="ch1")
+    assert stream.title == "https://radio.example/live"
+    assert stream.kind is MediaKind.UNKNOWN
+    assert stream.logo == "https://img/logo.png"
+    assert stream.group == "News"
+    assert stream.tvg_id == "ch1"
+    assert stream.is_stream
+
+    local = tmp_path / "clip.mp4"
+    local_item = MediaItem.from_uri(str(local))
+    assert local_item.title == "clip"
+    assert local_item.kind is MediaKind.VIDEO
+    assert not local_item.is_stream
+
+    forced = MediaItem.from_uri("https://example.com/item", title="Track", kind=MediaKind.AUDIO)
+    assert forced.title == "Track"
+    assert forced.kind is MediaKind.AUDIO
+
+
+def test_resolved_stream_freshness():
+    stream = ResolvedStream(video_url="https://v.example/video", expires_at=1000.0)
+    assert stream.is_fresh(now=0.0, margin=300.0)
+    assert not stream.is_fresh(now=700.0, margin=300.0)  # exactly on the margin
+    assert not stream.is_fresh(now=800.0, margin=300.0)
+    assert not ResolvedStream(video_url="", expires_at=9999.0).is_fresh(now=0.0)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (None, "00:00"),
+        (-5, "00:00"),
+        (0, "00:00"),
+        (75.9, "01:15"),
+        (3599, "59:59"),
+        (3600, "1:00:00"),
+        (3723, "1:02:03"),
+        (360000, "100:00:00"),
+    ],
+)
+def test_format_time(seconds, expected):
+    assert format_time(seconds) == expected
+
+
+def test_natural_key_orders_numbers_numerically():
+    names = ["track10.mp3", "Track2.mp3", "track1.mp3", "track02.mp3"]
+    assert sorted(names, key=natural_key) == [
+        "track1.mp3", "Track2.mp3", "track02.mp3", "track10.mp3",
+    ]
+    assert sorted(["b", "A", "c"], key=natural_key) == ["A", "b", "c"]

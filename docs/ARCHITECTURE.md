@@ -1,0 +1,178 @@
+# Architecture
+
+```
+aurorax/
+  config.py            constants + per-OS paths (config/data/log dirs)
+  resources/playlists/  bundled freetv.m3u8 + provenance README (package data)
+  core/                 pure data + logic, no tkinter, no mpv, no I/O
+    models.py            MediaItem, MediaKind, RepeatMode, PlaybackStatus
+    play_queue.py         PlayQueue: order/shuffle/repeat, unit-tested directly
+    formatting.py          format_time(), natural_key() for "track2" < "track10"
+    metadata.py            ICY/stream title + embedded ID3 songInfo extraction (pure)
+    epg.py                 XMLTV scanner, canonical channel matching, current programme (pure)
+  engine/
+    base.py               MediaEngine protocol + EngineEvent (LOADED/ENDED/ERROR)
+    mpv_engine.py          the only file that imports python-mpv
+  storage/               everything persisted to disk
+    fileio.py               atomic_write_text() - a crash never half-writes a file
+    m3u.py                   M3U/M3U8 parser + writer (keeps tvg-id/logo/group + guide_url)
+    settings.py              JSON settings, validated field-by-field
+    history.py               SQLite: recently played + favourites + saved playlists (schema v3)
+  services/
+    controller.py         PlayerController: the only class that drives engine+queue
+                           (also owns the sleep timer and async now-playing lookup;
+                           worker results arrive via SimpleQueue in pump())
+    library.py             folder scanning (pure function, no dialogs)
+    network.py             fetch_text() for remote playlists
+    logos.py               download/cache tvg-logo images; Tk images made on UI thread
+    radio_browser.py       Radio Browser API client + offline station fallback
+    ytdlp.py               YouTube search/expansion, quality formats, stream resolve
+    epg.py                 downloads/caches XMLTV guides under data/epg, remaps stale URLs
+    now_playing.py         station providers (RTL 102.5, Radio Italia, Radio Bruno) + EPG
+  ui/                    tkinter/CustomTkinter. Thin: reads controller state, calls
+                          controller commands. No playback logic lives here.
+    main_window.py        header, three-column workspace, compact transport bar
+    sidebar.py            grouped NavigationSidebar + LibrarySidebar content card
+    controls.py, video_view.py, dialogs.py, icons.py, widgets.py,
+    filter_bar.py, now_playing.py
+    theme.py             dark/light palettes, accent foreground tokens, live
+                         re-theming, ttk style
+    tasks.py (background threads -> Tk main thread)
+    media_list.py          Canvas-based flat list: logos, star toggles, virtualised rows
+    panels/  playlist_panel.py  folder_panel.py  recent_panel.py
+             favorites_panel.py  radio_panel.py  tv_panel.py
+             youtube_panel.py
+```
+
+## Data flow
+
+```
+User click  ->  Panel  ->  PlayerController command  ->  MediaEngine (mpv)
+                                    ^                          |
+                                    |                          v
+                            controller.subscribe()      poll_events() every
+                            callbacks (UI refresh)       100ms in App._pump()
+```
+
+`PlayerController` is the only class that knows both "what should play next"
+(`PlayQueue`) and "what is actually playing" (`MediaEngine`). Panels never talk
+to mpv directly, and `PlayQueue`/`m3u.py`/`settings.py`/`history.py` have zero
+GUI or mpv imports - that's what the unit tests under `tests/` exercise without
+ever opening a window. `tests/test_integration.py` adds an optional real-libmpv
+engine check and a full-app smoke test (run under `xvfb-run` on Linux CI).
+
+## Why events, not polling
+
+The previous version polled mpv's position/duration every 150ms and *guessed*
+"track ended" from `duration - position < 0.1`. That misfired on short/loading
+tracks and, when mpv was momentarily idle, called `stop()` and wiped the
+playlist. `mpv_engine.py` instead listens for mpv's real `end-file` event
+(EOF vs. error) and only ever reports what actually happened.
+
+## Low-memory behaviour
+
+The app targets small dual-core machines (and often runs alongside Firefox).
+A few deliberate choices keep playback smooth there:
+
+- `mpv_engine.py` sizes the demuxer cache from `config.available_memory_mb()`
+  (16 MB + 4 MB back buffer below ~1 GB free, 32 MB + 8 MB otherwise), enables
+  `cache-pause`, and asks mpv for a larger `audio-buffer` (0.5 s) so a CPU
+  spike does not turn into an audio underrun.
+- `services/ytdlp.py` runs yt-dlp at a lower CPU priority (`nice -n 10` where
+  available). `StreamPrefetcher` skips optional next-stream work below ~768 MB
+  free and remote logo downloads back off below ~384 MB; playback still falls
+  back to mpv's own lookup.
+- `ui/tasks.py` polls quickly only while work is outstanding and slowly when
+  idle. `ui/main_window.py` freezes long-lived Tk objects out of the cyclic GC
+  and pauses the audio artwork animation while another window has focus.
+- `ui/media_list.py` paints only visible rows, builds search strings lazily on
+  the first search, and reads only favourite URIs from SQLite. The audio
+  artwork keeps one `PhotoImage` per frame and unloads its frames while hidden;
+  `services/logos.py` caps both the total and the number of large cached logos.
+
+## Layout and navigation
+
+`App` builds a fixed header (brand mark, now-playing info and quick actions), a
+three-column body and a compact `ControlBar(show_now=False)` transport bar. The
+columns are `NavigationSidebar` on the left, `VideoView` in the middle and a
+`LibrarySidebar` content card on the right; panels live only inside that card.
+`sidebar.SECTIONS` defines the order and grouping (Library, then Live & Online)
+and also drives the `Alt+1…7` shortcuts. Below a 1060 px window width the
+navigation collapses to a 64 px icon rail (`_sync_nav_width`). The fullscreen
+overlay reuses `ControlBar(show_now=True)` on top of the video, keeping the
+now-playing row and favourite toggle.
+
+## Now-playing metadata and EPG
+
+TV/radio streams display the current song or programme in the header, window
+title, fullscreen overlay and TV/Radio on-air strip (`ui/now_playing.py`
+promotes the stream title and keeps the channel name underneath). The
+`PlayerController.stream_title` property combines three sources:
+
+1. **Engine metadata** — `MpvEngine` observes mpv's `metadata` property, caches
+   `stream_title`, and `core/metadata.py` extracts `icy-title`/`StreamTitle`,
+   artist+title, programme-title or media-title fields. mpv callbacks never
+   touch Tk; the UI reads the cached string.
+2. **Station providers** — `NowPlayingService` recognises a few broadcasters
+   whose streams do not publish changing ICY tags: RTL 102.5 (song info
+   embedded as ID3 JSON in HLS segments, with the public API as fallback),
+   Radio Italia (`onAir` JSON) and Radio Bruno / Radio Bruno TV (XDevel
+   `meta1` current-song endpoint with current-programme fallback).
+3. **XMLTV EPG** — `EpgService` downloads guides linked from the M3U header
+   (`x-tvg-url`/`url-tvg` → `MediaItem.guide_url`) on a background thread and
+   caches them under `<AURORAX_HOME>/data/epg` for six hours. `core/epg.py`
+   parses XMLTV with a dependency-free scanner and canonical channel matching
+   (punctuation, quality tags such as HD/4K, alias suffixes and epgshare
+   country-version suffixes `.us`/`.us2`, while keeping `+` timeshift
+   channels distinct). When a playlist id does not match any guide id,
+   `EpgService` falls back to matching the channel title against display
+   names. Known stale epgshare filenames are remapped before downloading.
+   `PlayerController` runs the lookup on a daemon thread, guards results with
+   a generation token and drains them via `SimpleQueue` in `pump()`, so a
+   channel change or stop discards stale results.
+
+The bundled `freetv.m3u8` uses current epgshare guide links; channels with no
+guide id or no matching programme simply keep showing their channel name.
+History schema v3 stores `guide_url` on recent/favourite rows so replays keep
+EPG metadata.
+
+## Theming
+
+`ui/theme.py` owns both palettes (`DARK_PALETTE`, `LIGHT_PALETTE`) and exposes
+their colours as `theme.X` tokens. `storage/settings.py` persists `theme_mode`
+(`dark`, `light` or `system`), and `App.__init__` applies it before creating
+the Tk root so startup opens directly in the saved theme. Changing the choice
+in Settings calls `theme.apply_theme(mode, root=app)`: it updates the palette
+globals, switches CustomTkinter's appearance mode, re-colours existing
+widgets/canvases/ttk styles and refreshes tinted icons and list paints without
+restarting. Dedicated foreground tokens (`ACCENT_FG`, `ACCENT_ALT_FG`) keep
+text and icons readable on solid accent buttons in both themes, while
+`ACCENT_SOFT`/`ACCENT_SOFT_HOVER` mark active navigation and selection. Lists
+are flat (`ODD_ROW`) and draw crisp rectangular selection/hover highlights
+instead of zebra striping. System mode checks `darkdetect` periodically (15 s) to follow desktop
+appearance changes. UI tables that compute colours once at import time must
+instead read the `theme` tokens when creating a widget.
+
+The video stage stays black in both themes; the idle placeholder
+(`VideoView.show_idle`) therefore uses fixed light-on-black colours and is
+refreshed after a live theme switch.
+
+For the plain-language explanation of these changes (and the YouTube quality
+and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md).
+
+## Extending
+
+- **Another catalogue tab** (e.g. Podcasts): add a pure service returning
+  `MediaItem`s (same shape as `network.py` / `radio_browser.py` / `ytdlp.py`),
+  a panel that owns a `MediaListView`, and one entry in `sidebar.SECTIONS`
+  (plus `_NAV_GROUPS` so it appears in the right group) and
+  `App._ensure_panel`. No changes needed to the controller or engine.
+- **VLC instead of mpv**: implement `MediaEngine` in a new `engine/vlc_engine.py`
+  and pass it into `PlayerController` - the controller and every panel are
+  engine-agnostic.
+
+- **Add or change a theme colour**: define the token in both `DARK_PALETTE` and
+  `LIGHT_PALETTE` in `ui/theme.py`, update `tests/test_theme.py` parity checks
+  and keep the module-level token names in sync so both cold startup and live
+  switching work. Use `theme.ACCENT_FG` / `theme.ACCENT_ALT_FG` for content on
+  solid accent fills.

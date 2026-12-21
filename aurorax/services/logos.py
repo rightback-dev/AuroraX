@@ -1,0 +1,184 @@
+"""Resolve, cache and draw channel logos.
+
+Logos come from M3U ``tvg-logo`` attributes (or Radio Browser favicons). Remote
+images are downloaded on a background task and written under ``AURORAX_HOME``'s
+data/logos folder; Tk images are always created on the UI thread.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import logging
+import urllib.request
+from collections import OrderedDict
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont, ImageTk
+
+from aurorax import config
+from aurorax.core.models import MediaItem
+
+log = logging.getLogger(__name__)
+
+try:
+    _LANCZOS = Image.Resampling.LANCZOS
+except AttributeError:  # Pillow 9.0
+    _LANCZOS = Image.LANCZOS
+
+_PALETTE = (
+    (94, 234, 212),
+    (165, 180, 252),
+    (251, 191, 36),
+    (244, 114, 182),
+    (96, 165, 250),
+    (163, 230, 53),
+)
+
+
+class LogoService:
+    def __init__(self, tasks) -> None:
+        self._tasks = tasks
+        self._dir = config.data_dir() / "logos"
+        try:
+            self._dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            log.warning("Could not create the logo cache folder")
+        self._photos: "OrderedDict[tuple, ImageTk.PhotoImage]" = OrderedDict()
+        self._fonts: dict[int, ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
+        self._pending: set[str] = set()
+        self._max_pending = 4  # keep background logo downloads light on slow PCs
+        self._max_photos = 256  # bound RAM if the user scrolls a huge IPTV list
+        self._max_large_photos = 24  # big now-playing logos are ~50x heavier
+
+    # ------------------------------------------------------------------ public
+    def app_icon(self, size: int = 36) -> ImageTk.PhotoImage:
+        """The real AuroraX application icon, scaled for header use."""
+        path = config.resource_dir() / "icons" / "app_posix.png"
+        if path.is_file():
+            return self._from_file(path, size)
+        return self._placeholder("A", size)
+
+    def photo_default(self, size: int = 40) -> ImageTk.PhotoImage:
+        """Neutral artwork for the 'nothing playing' state."""
+        return self._placeholder("♪", size)
+
+    def photo(self, item: MediaItem, size: int = 28, on_ready=None) -> ImageTk.PhotoImage:
+        """Return a Tk image immediately (placeholder if the logo isn't cached yet).
+
+        ``on_ready`` is called on the UI thread once a downloaded logo lands.
+        """
+        source = (item.logo or "").strip()
+        if source.startswith(("http://", "https://")):
+            path = self._path_for(source)
+            if path.is_file():
+                return self._from_file(path, size)
+            if (
+                source not in self._pending
+                and len(self._pending) < self._max_pending
+                and not config.low_memory(384)
+            ):
+                self._pending.add(source)
+                self._tasks.submit(
+                    lambda: self._download(source),
+                    lambda result: self._downloaded(source, result, on_ready),
+                    lambda exc: self._pending.discard(source),
+                )
+            return self._placeholder(item.title, size)
+        if source:
+            try:
+                path = Path(source).expanduser()
+            except OSError:
+                path = None
+            if path is not None and path.is_file():
+                return self._from_file(path, size)
+        return self._placeholder(item.title, size)
+
+    # ---------------------------------------------------------------- internals
+    def _downloaded(self, source: str, path: Path | None, on_ready) -> None:
+        self._pending.discard(source)
+        if path is not None and on_ready is not None:
+            on_ready(path)
+
+    def _path_for(self, url: str) -> Path:
+        name = hashlib.sha1(url.encode("utf-8")).hexdigest()[:20] + ".png"
+        return self._dir / name
+
+    def _download(self, url: str) -> Path | None:
+        path = self._path_for(url)
+        if path.is_file():
+            return path
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "AuroraX-Player/1.1"})
+            with urllib.request.urlopen(request, timeout=8) as response:
+                data = response.read(1_000_000)
+            with Image.open(io.BytesIO(data)) as raw:
+                image = raw.convert("RGBA")
+                image.thumbnail((160, 160), _LANCZOS)
+                image.save(path, format="PNG")
+            return path
+        except Exception as exc:  # noqa: BLE001 - a dead logo must never break playback
+            log.debug("Could not fetch logo %s: %s", url, exc)
+            return None
+
+    def _from_file(self, path: Path, size: int) -> ImageTk.PhotoImage:
+        key = (str(path), size)
+        cached = self._photos.get(key)
+        if cached is not None:
+            self._photos.move_to_end(key)
+            return cached
+        try:
+            with Image.open(path) as raw:
+                image = raw.convert("RGBA")
+        except OSError:
+            return self._placeholder(path.stem, size)
+        image.thumbnail((size, size), _LANCZOS)
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        canvas.alpha_composite(image, ((size - image.width) // 2, (size - image.height) // 2))
+        photo = ImageTk.PhotoImage(canvas)
+        self._store_photo(key, photo)
+        return photo
+
+    def _placeholder(self, title: str, size: int) -> ImageTk.PhotoImage:
+        letter = (title or "?").strip()[:1].upper()
+        key = ("placeholder", letter, size)
+        cached = self._photos.get(key)
+        if cached is not None:
+            self._photos.move_to_end(key)
+            return cached
+        colour = _PALETTE[sum(ord(c) for c in title or "?") % len(_PALETTE)]
+        scale = 4
+        px = max(8, size * scale)
+        image = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle([0, 0, px - 1, px - 1], radius=int(px * 0.22), fill=colour + (255,))
+        face = self._fonts.get(px)
+        if face is None:
+            try:
+                face = ImageFont.truetype("DejaVuSans-Bold.ttf", int(px * 0.56))
+            except OSError:
+                face = ImageFont.load_default()
+            self._fonts[px] = face
+        box = draw.textbbox((0, 0), letter, font=face)
+        x = (px - (box[2] - box[0])) / 2 - box[0]
+        y = (px - (box[3] - box[1])) / 2 - box[1]
+        draw.text((x, y), letter, font=face, fill=(13, 16, 22, 255))
+        image = image.resize((size, size), _LANCZOS)
+        photo = ImageTk.PhotoImage(image)
+        self._store_photo(key, photo)
+        return photo
+
+    @staticmethod
+    def _photo_size(key: tuple) -> int:
+        last = key[-1] if key else 0
+        return last if isinstance(last, int) else 0
+
+    def _store_photo(self, key: tuple, photo: ImageTk.PhotoImage) -> None:
+        self._photos[key] = photo
+        self._photos.move_to_end(key)
+        while len(self._photos) > self._max_photos:
+            self._photos.popitem(last=False)
+        # Don't let a history of big 180px now-playing logos accumulate;
+        # the small list/header thumbnails are what matter for browsing.
+        large = [k for k in self._photos if self._photo_size(k) >= 128]
+        while len(large) > self._max_large_photos:
+            self._photos.pop(large.pop(0), None)

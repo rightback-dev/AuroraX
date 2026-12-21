@@ -1,0 +1,145 @@
+"""User settings, stored as JSON in the per-user config folder.
+
+Bad or missing values never crash the app: unknown keys are dropped, wrong types
+and out-of-range numbers fall back to defaults, and a corrupt file is moved
+aside (``settings.json.bak``) instead of being overwritten silently.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+from aurorax.core.models import RepeatMode
+from aurorax.storage.fileio import atomic_write_text
+
+log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
+_LIMITS = {
+    "volume": (0, 100),
+    "seek_step": (1, 120),
+    "seek_step_long": (1, 600),
+    "window_width": (600, 10_000),
+    "window_height": (400, 10_000),
+    "overlay_timeout_ms": (800, 15_000),
+    "overlay_opacity": (40, 100),
+}
+YT_LIMIT_MIN = 1
+YT_LIMIT_MAX = 100
+YT_LIMIT_DEFAULT = 20
+YT_QUALITIES = ("360p", "480p", "720p", "1080p", "best")
+YT_QUALITY_DEFAULT = "720p"
+_YT_MODES = ("videos", "music", "live")
+THEME_MODES = ("dark", "light", "system")
+
+
+@dataclass
+class Settings:
+    volume: int = 80
+    muted: bool = False
+    repeat: str = RepeatMode.OFF.value
+    shuffle: bool = False
+    last_folder: str = ""
+    playlist_dir: str = ""
+    iptv_playlist: str = ""  # local .m3u/.m3u8 loaded by the TV tab
+    scan_subfolders: bool = False
+    confirm_exit: bool = True
+    confirm_clear_queue: bool = True  # ask before wiping the playlist
+    enable_ytdl: bool = False  # let mpv use yt-dlp (YouTube/Twitch links)
+    youtube_limit: int = YT_LIMIT_DEFAULT  # default results per YouTube search (1-100)
+    youtube_search_mode: str = "videos"  # default YouTube category
+    youtube_last_query: str = ""  # remembered between runs
+    youtube_quality: str = YT_QUALITY_DEFAULT  # YouTube playback quality: 360p..1080p / best
+    seek_step: int = 5
+    seek_step_long: int = 10
+    hardware_decoding: bool = True  # mpv hwdec=auto-safe
+    show_audio_art: bool = True  # animated artwork for audio-only media
+    always_on_top: bool = False
+    start_maximized: bool = False
+    remember_window_size: bool = True
+    overlay_timeout_ms: int = 2600  # fullscreen controls auto-hide delay
+    overlay_opacity: int = 90  # fullscreen controls opacity percentage
+    window_width: int = 1000
+    window_height: int = 600
+    theme_mode: str = "dark"  # dark, light or follow the system appearance
+
+    @property
+    def repeat_mode(self) -> RepeatMode:
+        return RepeatMode(self.repeat)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Settings":
+        defaults = cls()
+        clean: dict = {}
+        for f in fields(cls):
+            default = getattr(defaults, f.name)
+            value = data.get(f.name, default)
+            if isinstance(default, bool):
+                valid = isinstance(value, bool)
+            elif isinstance(default, int):
+                valid = isinstance(value, int) and not isinstance(value, bool)
+            else:
+                valid = isinstance(value, type(default))
+            if not valid:
+                value = default
+            if f.name in _LIMITS:
+                low, high = _LIMITS[f.name]
+                value = max(low, min(high, value))
+            clean[f.name] = value
+        if clean["repeat"] not in {mode.value for mode in RepeatMode}:
+            clean["repeat"] = defaults.repeat
+        clean["youtube_limit"] = max(YT_LIMIT_MIN, min(YT_LIMIT_MAX, clean["youtube_limit"]))
+        if clean["youtube_search_mode"] not in _YT_MODES:
+            clean["youtube_search_mode"] = defaults.youtube_search_mode
+        if clean["youtube_quality"] not in YT_QUALITIES:
+            clean["youtube_quality"] = defaults.youtube_quality
+        if clean["theme_mode"] not in THEME_MODES:
+            clean["theme_mode"] = defaults.theme_mode
+        clean["youtube_last_query"] = clean["youtube_last_query"].strip()[:200]
+        return cls(**clean)
+
+    def to_dict(self) -> dict:
+        return {"schema": SCHEMA_VERSION, **asdict(self)}
+
+
+class SettingsStore:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.settings = Settings()
+
+    def load(self) -> Settings:
+        try:
+            raw = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return self.settings
+        except (OSError, UnicodeDecodeError) as exc:
+            log.warning("Could not read settings (%s); using defaults", exc)
+            return self.settings
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError("settings root must be an object")
+        except ValueError as exc:
+            self._quarantine(exc)
+            return self.settings
+        self.settings = Settings.from_dict(data)
+        return self.settings
+
+    def save(self) -> bool:
+        try:
+            atomic_write_text(self.path, json.dumps(self.settings.to_dict(), indent=2) + "\n")
+            return True
+        except OSError as exc:
+            log.error("Could not save settings: %s", exc)
+            return False
+
+    def _quarantine(self, reason: Exception) -> None:
+        backup = self.path.with_suffix(self.path.suffix + ".bak")
+        log.warning("Settings file is corrupt (%s); moved to %s", reason, backup)
+        try:
+            os.replace(self.path, backup)
+        except OSError:
+            pass

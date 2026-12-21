@@ -1,0 +1,993 @@
+"""The application window: wires the engine, controller, storage and panels together."""
+from __future__ import annotations
+
+import gc
+import logging
+import os
+import re
+import sys
+import tkinter as tk
+
+import customtkinter as ctk
+from PIL import ImageTk
+
+from aurorax import config
+from aurorax.core.models import PlaybackStatus
+from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
+from aurorax.services.controller import PlayerController
+from aurorax.services.logos import LogoService
+from aurorax.services.now_playing import NowPlayingService
+from aurorax.storage.history import HistoryStore
+from aurorax.storage.settings import SettingsStore
+from aurorax.ui import dialogs, theme
+from aurorax.ui.controls import ControlBar
+from aurorax.ui.icons import load_icons
+from aurorax.ui.panels.favorites_panel import FavoritesPanel
+from aurorax.ui.panels.folder_panel import FolderPanel
+from aurorax.ui.panels.playlist_panel import PlaylistPanel
+from aurorax.ui.panels.radio_panel import RadioPanel
+from aurorax.ui.panels.recent_panel import RecentPanel
+from aurorax.ui.panels.tv_panel import TVPanel
+from aurorax.ui.panels.youtube_panel import YouTubePanel
+from aurorax.ui.sidebar import SECTIONS, LibrarySidebar, NavigationSidebar
+from aurorax.ui.tasks import TaskRunner
+from aurorax.ui.video_view import VideoView
+from aurorax.ui.widgets import ElidedLabel, Tooltip, _tinted_icon
+from aurorax.ui.window_shape import install_x_error_guard
+
+log = logging.getLogger(__name__)
+
+_PUMP_MS = 100
+_SYSTEM_THEME_POLL_MS = 15_000  # check OS theme a few times a minute
+
+_SHORTCUTS = (
+    ("Space", "Play / pause"),
+    ("← / →", "Seek backward / forward"),
+    ("Shift + ← / →", "Long seek backward / forward"),
+    ("Ctrl + ↑ / ↓", "Volume up / down"),
+    ("M", "Mute / unmute"),
+    ("F / F11", "Toggle full screen"),
+    ("Esc", "Exit full screen"),
+    ("Double-click", "Toggle full screen on video"),
+    ("Alt + 1…7", "Switch library section"),
+    ("Ctrl + F", "Focus the list search box"),
+    ("↑ / ↓", "Move selection in a list"),
+    ("Enter", "Play the selected item"),
+)
+
+
+class App(ctk.CTk):
+    def __init__(self, *, headless: bool = False) -> None:
+        # Load settings and select the palette before creating the Tk root, so
+        # every widget starts with the saved theme instead of flashing dark.
+        config.ensure_app_dirs()
+        settings_store = SettingsStore(config.config_dir() / "settings.json")
+        settings = settings_store.load()
+        theme.apply_theme(settings.theme_mode)
+
+        super().__init__()
+        install_x_error_guard()
+        self._settings_store = settings_store
+        self.settings = settings
+        self.configure(fg_color=theme.BG)
+        self.title(config.APP_NAME)
+        self.minsize(880, 600)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.grid_rowconfigure(1, weight=1)
+        self.grid_columnconfigure(0, weight=1)
+        width = max(880, min(self.settings.window_width, self.winfo_screenwidth() - 40))
+        height = max(560, min(self.settings.window_height, self.winfo_screenheight() - 90))
+        screen_w, screen_h = self.winfo_screenwidth(), self.winfo_screenheight()
+        # Tk's tk::PlaceWindow can put the window partly off-screen or behind
+        # the desktop panel on some WMs; centre it ourselves inside the area
+        # above the usual bottom panel.
+        x = max(0, (screen_w - width) // 2)
+        y = max(0, (screen_h - height) // 2 - 18)
+        self.geometry(f"{width}x{height}+{x}+{y}")
+        self.history = HistoryStore(config.data_dir() / "history.db")
+        self.tasks = TaskRunner(self)
+        self.logos = LogoService(self.tasks)
+        self.now_playing = NowPlayingService()
+        icons = load_icons()
+        self._icons = icons
+        self._shown_error: str | None = None
+        self._player_fullscreen = False
+        self._saved_geometry: str | None = None
+        self._state_key = None
+        self._header_key = None
+        self._copy_after: str | None = None
+        self._focus_after: str | None = None
+        self._app_focused = True
+        self._pump_id: str | None = None
+        self._theme_poll_id: str | None = None
+        self._closing = False
+        self._nav_compact: bool | None = None
+
+        self._build_header(icons)
+        self._build_content(icons, headless)
+        self._build_transport(icons)
+
+        self.bind("<Configure>", self._on_root_configure, add="+")
+        self._bind_shortcuts()
+        self._apply_window_preferences(startup=True)
+        self.after_idle(lambda: self._sync_nav_width(self.winfo_width()))
+        self._on_state_changed()
+        self._pump()
+        self._schedule_theme_poll()
+        # Tkinter creates thousands of long-lived widgets. Freezing them out of
+        # the cyclic GC avoids scanning them on every collection, which keeps
+        # the UI thread free for mpv callbacks on slow machines.
+        gc.collect()
+        gc.freeze()
+
+    def _apply_window_preferences(self, *, startup: bool = False) -> None:
+        """Apply always-on-top (and, at launch, start-maximized)."""
+        try:
+            self.attributes("-topmost", bool(self.settings.always_on_top))
+        except tk.TclError:
+            pass
+        if startup and self.settings.start_maximized:
+            try:
+                self.state("zoomed")
+            except tk.TclError:
+                try:
+                    self.attributes("-zoomed", True)
+                except tk.TclError:
+                    pass
+
+    # ------------------------------------------------------------------ layout
+    def _build_header(self, icons: dict) -> None:
+        header = ctk.CTkFrame(self, height=60, corner_radius=0, fg_color=theme.SURFACE)
+        header.grid(row=0, column=0, sticky="ew")
+        header.grid_propagate(False)
+        header.grid_columnconfigure(2, weight=1)
+
+        brand = ctk.CTkFrame(header, fg_color="transparent")
+        brand.grid(row=0, column=0, padx=(16, 10), pady=10, sticky="w")
+        self.brand_logo = tk.Label(
+            brand, image=self.logos.app_icon(32), bg=theme.SURFACE, bd=0,
+        )
+        self.brand_logo.pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(
+            brand, text="Aurora", font=theme.font(18, "bold"), text_color=theme.TEXT,
+        ).pack(side="left")
+        ctk.CTkLabel(
+            brand, text="X", font=theme.font(18, "bold"), text_color=theme.ACCENT,
+        ).pack(side="left")
+
+        ctk.CTkFrame(header, width=1, height=28, fg_color=theme.BORDER).grid(
+            row=0, column=1, padx=(4, 14),
+        )
+
+        now = ctk.CTkFrame(header, fg_color="transparent")
+        now.grid(row=0, column=2, sticky="ew", padx=(0, 8), pady=8)
+        now.grid_columnconfigure(1, weight=1)
+        # Keep the label exactly the size of the 40 px artwork it displays;
+        # a smaller box clips the right/bottom edge of channel logos and the
+        # app icon instead of letting them sit cleanly in the header.
+        self.header_logo = tk.Label(
+            now, image="", width=40, height=40, bg=theme.SURFACE, bd=0,
+            highlightthickness=0,
+        )
+        self.header_logo.grid(row=0, column=0, rowspan=2, padx=(0, 10))
+        self.header_info = ctk.CTkFrame(now, fg_color="transparent")
+        self.header_info.grid(row=0, column=1, rowspan=2, sticky="ew")
+        self.header_info.grid_columnconfigure(0, weight=1)
+        self.header_title = ElidedLabel(
+            self.header_info, text="Nothing playing", font=theme.font(13, "bold"),
+            text_color=theme.TEXT, height=20,
+        )
+        self.header_title.grid(row=0, column=0, sticky="ew")
+        self.header_subtitle = ElidedLabel(
+            self.header_info, text="Ready for playback", font=theme.font(10),
+            text_color=theme.TEXT_MUTED, height=16,
+        )
+        self.header_subtitle.grid(row=1, column=0, sticky="ew")
+
+        actions = ctk.CTkFrame(header, fg_color="transparent")
+        actions.grid(row=0, column=3, padx=(0, 14), sticky="e")
+        self.btn_copy = ctk.CTkButton(
+            actions, text="Copy link", image=icons["copy"], compound="left",
+            width=96, height=34, corner_radius=9, border_width=1, border_color=theme.BORDER,
+            font=theme.font(11), fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT, command=self._copy_link,
+        )
+        self.btn_copy.pack(side="left", padx=(0, 6))
+        Tooltip(self.btn_copy, "Copy the current stream link")
+        self.btn_favorite = ctk.CTkButton(
+            actions, text="", image=icons["star_outline"], width=34, height=34,
+            corner_radius=9, border_width=1, border_color=theme.BORDER,
+            fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
+            command=self._toggle_favorite,
+        )
+        self.btn_favorite.pack(side="left", padx=(0, 8))
+        Tooltip(self.btn_favorite, "Toggle favourite")
+        help_button = ctk.CTkButton(
+            actions, text="?", width=34, height=34, corner_radius=9, font=theme.font(12, "bold"),
+            fg_color="transparent", hover_color=theme.SURFACE_3, text_color=theme.TEXT_MUTED,
+            command=lambda: dialogs.ShortcutsDialog(self, _SHORTCUTS).show(),
+        )
+        help_button.pack(side="left", padx=(0, 2))
+        Tooltip(help_button, "Keyboard shortcuts")
+        settings_button = ctk.CTkButton(
+            actions, text="", image=icons["settings"], width=34, height=34, corner_radius=9,
+            fg_color="transparent", hover_color=theme.SURFACE_3, command=self._open_settings,
+        )
+        settings_button.pack(side="left")
+        Tooltip(settings_button, "Settings")
+        self.header = header
+
+    def _build_content(self, icons: dict, headless: bool) -> None:
+        content = ctk.CTkFrame(self, fg_color="transparent")
+        self.content = content
+        content.grid(row=1, column=0, sticky="nsew", padx=12, pady=(10, 8))
+        content.grid_rowconfigure(0, weight=1)
+        content.grid_columnconfigure(0, weight=0)
+        content.grid_columnconfigure(1, weight=1, minsize=260)
+        content.grid_columnconfigure(2, weight=0)
+
+        self.video_view = VideoView(content)
+        self.video_view.apply_settings(self.settings)
+        self.video_view.grid(row=0, column=1, sticky="nsew", padx=(0, 10))
+        self.video_view.configure(corner_radius=14, border_width=1, border_color=theme.BORDER)
+        self.video_view.bind("<Double-Button-1>", lambda _e: self._toggle_player_fullscreen())
+        self.video_view.surface.bind("<Double-Button-1>", lambda _e: self._toggle_player_fullscreen())
+
+        try:
+            if sys.platform.startswith("win"):
+                icon_path = config.resource_dir() / "icons" / "app.ico"
+                if icon_path.is_file():
+                    self.iconbitmap(str(icon_path))
+            elif os.name == "posix":
+                icon_path = config.resource_dir() / "icons" / "app_posix.png"
+                if icon_path.is_file():
+                    self.iconphoto(False, ImageTk.PhotoImage(file=icon_path))
+        except Exception:  # noqa: BLE001 - a missing/bad icon must never stop the app
+            log.debug("could not set the window icon", exc_info=True)
+
+        try:
+            self.engine = MpvEngine(
+                self.video_view.window_id(),
+                volume=self.settings.volume,
+                muted=self.settings.muted,
+                enable_ytdl=self.settings.enable_ytdl,
+                youtube_quality=self.settings.youtube_quality,
+                hardware_decoding=self.settings.hardware_decoding,
+                headless=headless,
+            )
+        except MpvEngineError as exc:
+            dialogs.show_error(self, config.APP_NAME, str(exc))
+            self.history.close()
+            self.destroy()
+            raise
+
+        self.controller = PlayerController(
+            self.engine, self.settings, self.history, now_playing=self.now_playing,
+        )
+        self.controller.subscribe(self._on_state_changed)
+
+        nav = NavigationSidebar(content, on_select=self._select_section)
+        nav.grid(row=0, column=0, sticky="ns", padx=(0, 10))
+        self.nav = nav
+
+        tabs = LibrarySidebar(content)
+        tabs.grid(row=0, column=2, sticky="ns")
+        self.tabs = tabs
+        self._tab_frames = {name: tabs.add_tab(name) for name, _glyph, _hint in SECTIONS}
+
+        # Only build the Playlist tab at startup. Other tabs parse/scan/fetch
+        # in their constructors, so creating them lazily on first click keeps
+        # the app responsive and memory-light on slow, 4 GB machines.
+        self._panels: dict[str, ctk.CTkFrame] = {}
+        self.playlist_panel = PlaylistPanel(
+            self._tab_frames["Playlist"], self.controller, self.settings,
+            self.tasks, self.history, self.logos, icons=icons,
+        )
+        self.playlist_panel.grid(row=0, column=0, sticky="nsew")
+        self.playlist_panel.list_view.on_favorite_changed = self._on_favorite_changed
+        self._panels["Playlist"] = self.playlist_panel
+        tabs.set("Playlist")
+        nav.set_active("Playlist")
+
+    def _on_root_configure(self, event) -> None:
+        if getattr(event, "widget", None) is not self:
+            return
+        self._sync_nav_width(int(getattr(event, "width", 0) or 0))
+
+    def _sync_nav_width(self, width: int) -> None:
+        nav = getattr(self, "nav", None)
+        if nav is None or self._closing or self._player_fullscreen or width <= 1:
+            return
+        compact = width < 1060
+        if compact != self._nav_compact:
+            self._nav_compact = compact
+            nav.set_compact(compact)
+
+    def _ensure_panel(self, name: str) -> ctk.CTkFrame | None:
+        panel = self._panels.get(name)
+        if panel is not None:
+            return panel
+        frame = self._tab_frames.get(name)
+        if frame is None:
+            return None
+        icons = self._icons
+        if name == "TV":
+            panel = TVPanel(
+                frame, self.controller, self.settings, self.tasks, self.history, self.logos,
+                on_path_changed=lambda: self._settings_store.save(), icons=icons,
+            )
+            self.tv_panel = panel
+        elif name == "Folder":
+            panel = FolderPanel(
+                frame, self.controller, self.settings, self.tasks, self.history, self.logos,
+                icons=icons,
+            )
+            self.folder_panel = panel
+        elif name == "Recent":
+            panel = RecentPanel(frame, self.controller, self.history, self.logos, icons=icons)
+            self.recent_panel = panel
+        elif name == "Favorites":
+            panel = FavoritesPanel(frame, self.controller, self.history, self.logos, icons=icons)
+            self.favorites_panel = panel
+        elif name == "Radio":
+            panel = RadioPanel(frame, self.controller, self.tasks, self.history, self.logos, icons=icons)
+            self.radio_panel = panel
+        elif name == "YouTube":
+            panel = YouTubePanel(
+                frame, self.controller, self.settings, self.tasks, self.history, self.logos,
+                on_add_to_playlist=self._add_to_playlist,
+                on_enable_ytdl=self._enable_youtube, icons=icons,
+            )
+            self.youtube_panel = panel
+        else:
+            return None
+        panel.grid(row=0, column=0, sticky="nsew")
+        list_view = getattr(panel, "list_view", None)
+        if list_view is not None:
+            list_view.on_favorite_changed = self._on_favorite_changed
+        self._panels[name] = panel
+        return panel
+
+    def _build_transport(self, icons: dict) -> None:
+        self.control_bar = ControlBar(
+            self, self.controller, icons, self.settings,
+            on_fullscreen=self._toggle_player_fullscreen,
+            history=self.history, on_favorite_changed=self._on_favorite_changed,
+            logos=self.logos, show_now=False,
+        )
+        self.control_bar.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 12))
+
+    # ------------------------------------------------------------------ state
+    def _on_state_changed(self) -> None:
+        current = self.controller.current
+        error = self.controller.last_error
+        header_key = (
+            current, self.controller.status, error, self.controller.stream_title,
+        )
+        if header_key != self._header_key:
+            self._header_key = header_key
+            self._refresh_header()
+        visual_key = (current, self.controller.status, self.controller.audio_only, error)
+        if visual_key != self._state_key:
+            self._state_key = visual_key
+            self._refresh_video()
+        if error and error != self._shown_error:
+            self._shown_error = error
+            self.after(0, lambda message=error: self._show_playback_error(message))
+        elif not error:
+            self._shown_error = None
+
+    def _refresh_header(self) -> None:
+        current = self.controller.current
+        error = self.controller.last_error
+        stream_title = self.controller.stream_title
+        self.title(f"{current.title} — {config.APP_NAME}" if current else config.APP_NAME)
+        if current:
+            group = current.group or ("LIVE STREAM" if current.is_stream else "LOCAL FILE")
+            if error:
+                self.header_title.set_text(current.title)
+                self.header_subtitle.set_text("Playback error")
+                self.header_subtitle.configure(text_color=theme.ERROR_TEXT)
+            elif stream_title:
+                # Radio/TV streams can report the current song or programme
+                # through metadata; show it prominently with the channel name
+                # and state underneath.
+                self.header_title.set_text(stream_title)
+                self.header_subtitle.set_text(
+                    f"{current.title}  ·  {group}  ·  {self.controller.status.value.upper()}"
+                )
+                self.header_subtitle.configure(text_color=theme.TEXT_MUTED)
+            else:
+                self.header_title.set_text(current.title)
+                self.header_subtitle.set_text(f"{group}  ·  {self.controller.status.value.upper()}")
+                self.header_subtitle.configure(text_color=theme.TEXT_MUTED)
+            self.title(f"{stream_title or current.title} — {config.APP_NAME}")
+            self.header_logo.configure(image=self.logos.photo(current, 40, lambda _p: self._refresh_header()))
+            self._set_header_favorite(self.history.is_favorite(current.uri))
+        else:
+            self.header_title.set_text("Nothing playing")
+            self.header_subtitle.set_text("Ready for playback")
+            self.header_subtitle.configure(text_color=theme.TEXT_MUTED)
+            self.header_logo.configure(image=self.logos.app_icon(40))
+            self._set_header_favorite(False)
+
+    def _set_header_favorite(self, favourite: bool) -> None:
+        self.btn_favorite.configure(
+            image=self._icons["star_active" if favourite else "star_outline"],
+            fg_color=theme.STAR if favourite else theme.SURFACE_2,
+            hover_color=theme.STAR_HOVER if favourite else theme.SURFACE_3,
+            border_color=theme.STAR if favourite else theme.BORDER,
+        )
+
+    def _refresh_video(self) -> None:
+        current = self.controller.current
+        audio_active = (
+            self.controller.audio_only and self.controller.status is not PlaybackStatus.STOPPED
+        )
+        has_cover = bool(current is not None and (current.logo or "").strip())
+        # The animated visual is the fallback when audio has no cover art;
+        # a real station/channel logo still wins.
+        show_art = bool(
+            audio_active and self.settings.show_audio_art
+            and current is not None and not has_cover
+        )
+        if current is not None and audio_active:
+            if show_art:
+                logo_image = None
+            elif has_cover:
+                logo_image = self.logos.photo(current, 180, lambda _p: self._refresh_video())
+            else:
+                logo_image = self.logos.photo_default(180)
+        else:
+            logo_image = None
+        if logo_image is not None:
+            self.video_view.show_logo(logo_image)
+            self.video_view.show_art(False)
+            self.video_view.set_animating(False)
+        else:
+            self.video_view.show_logo(None)
+            self.video_view.show_art(show_art)
+            self.video_view.set_animating(
+                show_art
+                and self._app_focused
+                and self.controller.status is PlaybackStatus.PLAYING
+            )
+        idle = (
+            not audio_active
+            and logo_image is None
+            and not show_art
+            and (
+                current is None
+                or self.controller.status is PlaybackStatus.STOPPED
+            )
+        )
+        self.video_view.show_idle(idle, current.title if (idle and current is not None) else None)
+
+    def _show_playback_error(self, message: str) -> None:
+        item = self.controller.current
+        reason = message.split(": ", 1)[-1]
+        choice = dialogs.PlaybackErrorDialog(self, f"Can't play {item.title if item else 'media'}", reason).show()
+        if choice == "retry":
+            self.controller.play_current()
+        elif choice == "next":
+            self.controller.next_track()
+
+    def _open_settings(self) -> None:
+        changes = dialogs.SettingsDialog(self, settings=self.settings).show()
+        if changes is None:
+            return
+        self._apply_settings_changes(changes)
+        if not self._settings_store.save():
+            dialogs.show_error(self, "Settings", "Could not write settings to disk.")
+
+    def _apply_settings_changes(self, changes: dict) -> None:
+        """Copy dialog values into live settings and apply their effects."""
+        s = self.settings
+        s.confirm_exit = bool(changes["confirm_exit"])
+        s.confirm_clear_queue = bool(changes["confirm_clear_queue"])
+        s.scan_subfolders = bool(changes["scan_subfolders"])
+        s.seek_step = max(1, min(120, int(changes["seek_step"])))
+        s.seek_step_long = max(1, min(600, int(changes["seek_step_long"])))
+        s.youtube_limit = max(1, min(100, int(changes["youtube_limit"])))
+        mode = changes["youtube_search_mode"]
+        s.youtube_search_mode = mode if mode in ("videos", "music", "live") else "videos"
+        quality = changes.get("youtube_quality", s.youtube_quality)
+        from aurorax.services.ytdlp import normalize_youtube_quality
+        quality = normalize_youtube_quality(quality)
+        if quality != s.youtube_quality:
+            self.controller.set_ytdl_quality(quality)
+        else:
+            s.youtube_quality = quality
+        s.show_audio_art = bool(changes["show_audio_art"])
+        s.always_on_top = bool(changes["always_on_top"])
+        s.start_maximized = bool(changes["start_maximized"])
+        s.remember_window_size = bool(changes["remember_window_size"])
+        s.overlay_timeout_ms = max(800, min(15_000, int(changes["overlay_timeout_ms"])))
+        s.overlay_opacity = max(40, min(100, int(changes["overlay_opacity"])))
+
+        enable_ytdl = bool(changes["enable_ytdl"])
+        if enable_ytdl != s.enable_ytdl:
+            self.controller.set_ytdl_enabled(enable_ytdl)
+        else:
+            s.enable_ytdl = enable_ytdl
+        hardware = bool(changes["hardware_decoding"])
+        if hardware != s.hardware_decoding:
+            self.controller.set_hardware_decoding(hardware)
+        else:
+            s.hardware_decoding = hardware
+
+        folder = self._panels.get("Folder")
+        apply_folder = getattr(folder, "apply_settings", None)
+        if callable(apply_folder):
+            apply_folder(self.settings)
+        youtube = self._panels.get("YouTube")
+        apply_youtube = getattr(youtube, "apply_settings", None)
+        if callable(apply_youtube):
+            apply_youtube(self.settings)
+        self._apply_window_preferences()
+        self.video_view.apply_settings(self.settings)
+        self._refresh_video()
+
+        theme_mode = changes.get("theme_mode", s.theme_mode)
+        if theme_mode in theme.THEME_MODES and theme_mode != s.theme_mode:
+            self._apply_theme_mode(theme_mode)
+
+    # ------------------------------------------------------------- appearance
+    def _apply_theme_mode(self, mode: str) -> None:
+        """Switch theme live without restarting playback."""
+        if self._closing:
+            return
+        mode = mode if mode in theme.THEME_MODES else "dark"
+        self.settings.theme_mode = mode
+        if Tooltip._open is not None:
+            Tooltip._open._hide()
+        theme.apply_theme(mode, root=self)
+        dialogs.clear_icon_cache()
+        self._refresh_icons_for_theme()
+        self.tabs.refresh_theme()
+        nav = getattr(self, "nav", None)
+        if nav is not None:
+            nav.refresh_theme()
+        self._refresh_header()
+        self._refresh_video()
+        control_bar = getattr(self, "control_bar", None)
+        if control_bar is not None:
+            control_bar.refresh()
+        video_view = getattr(self, "video_view", None)
+        if video_view is not None:
+            video_view.refresh_control_bar()
+        for panel in self._panels.values():
+            list_view = getattr(panel, "list_view", None)
+            request_paint = getattr(list_view, "_request_paint", None)
+            if callable(request_paint):
+                request_paint()
+        self._schedule_theme_poll()
+
+    def _refresh_icons_for_theme(self) -> None:
+        """Regenerate tinted icons and swap existing image widgets in place."""
+        old_icons = dict(self._icons)
+        new_icons = load_icons()
+        self._icons.update(new_icons)
+        replacements = {
+            id(old): new_icons[name]
+            for name, old in old_icons.items()
+            if name in new_icons
+        }
+        if not replacements:
+            return
+
+        def walk(widget) -> None:
+            try:
+                image = getattr(widget, "_image", None)
+                replacement = replacements.get(id(image)) if image is not None else None
+                if replacement is not None:
+                    widget.configure(image=replacement)
+                icon_name = getattr(widget, "_primary_icon_name", None)
+                if icon_name:
+                    base = new_icons.get(icon_name) or self._icons.get(icon_name)
+                    if base is not None:
+                        widget.configure(image=_tinted_icon(base, theme.ACCENT_FG))
+                for child in widget.winfo_children():
+                    walk(child)
+            except tk.TclError:
+                pass
+
+        walk(self)
+
+    def _schedule_theme_poll(self) -> None:
+        if self._theme_poll_id is not None:
+            try:
+                self.after_cancel(self._theme_poll_id)
+            except tk.TclError:
+                pass
+            self._theme_poll_id = None
+        if self._closing or self.settings.theme_mode != "system":
+            return
+        try:
+            self._theme_poll_id = self.after(_SYSTEM_THEME_POLL_MS, self._check_system_theme)
+        except tk.TclError:
+            self._theme_poll_id = None
+
+    def _check_system_theme(self) -> None:
+        self._theme_poll_id = None
+        if self._closing:
+            return
+        if (
+            self.settings.theme_mode == "system"
+            and theme.resolve_theme("system") != theme.current_resolved()
+        ):
+            self._apply_theme_mode("system")
+        else:
+            self._schedule_theme_poll()
+
+    def _copy_link(self) -> None:
+        item = self.controller.current
+        if item is None:
+            dialogs.show_info(self, "Copy Link", "Nothing is playing right now.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(item.uri)
+        self.header_subtitle.set_text("Link copied to clipboard")
+        self.header_subtitle.configure(text_color=theme.ACCENT)
+        if self._copy_after is not None:
+            try:
+                self.after_cancel(self._copy_after)
+            except tk.TclError:
+                pass
+        try:
+            self._copy_after = self.after(2500, self._restore_header)
+        except tk.TclError:
+            self._copy_after = None
+
+    def _restore_header(self) -> None:
+        self._copy_after = None
+        self._refresh_header()
+
+    def _enable_youtube(self) -> None:
+        """Turn on yt-dlp support from the YouTube tab and persist the choice."""
+        if self.settings.enable_ytdl:
+            return
+        self.controller.set_ytdl_enabled(True)
+        if not self._settings_store.save():
+            dialogs.show_error(self, "Settings", "Could not write settings to disk.")
+
+    def _add_to_playlist(self, items) -> int:
+        panel = self._ensure_panel("Playlist")
+        add_items = getattr(panel, "add_items", None)
+        if not callable(add_items):
+            return 0
+        return add_items(items)
+
+    def _on_favorite_changed(self) -> None:
+        current = self.controller.current
+        if current is not None:
+            self._set_header_favorite(self.history.is_favorite(current.uri))
+        control_bar = getattr(self, "control_bar", None)
+        if control_bar is not None:
+            control_bar.refresh()
+        video_view = getattr(self, "video_view", None)
+        if video_view is not None:
+            video_view.refresh_control_bar()
+        favorites = self._panels.get("Favorites")
+        if favorites is not None:
+            favorites.refresh()
+        for panel in self._panels.values():
+            list_view = getattr(panel, "list_view", None)
+            if list_view is not None:
+                list_view.refresh_favorites()
+
+    def _toggle_favorite(self) -> None:
+        current = self.controller.current
+        if current is None:
+            return
+        self.history.set_favorite(current, not self.history.is_favorite(current.uri))
+        self._on_favorite_changed()
+
+    def _on_tab_changed(self) -> None:
+        tab = self.tabs.get()
+        if not tab:
+            return
+        nav = getattr(self, "nav", None)
+        if nav is not None and nav.get() != tab:
+            nav.set_active(tab)
+        panel = self._ensure_panel(tab)
+        if tab == "Recent" and panel is not None:
+            panel.refresh()
+        elif tab == "Favorites" and panel is not None:
+            panel.refresh()
+
+    def _select_section(self, name: str) -> None:
+        if self._player_fullscreen:
+            return
+        if name != self.tabs.get():
+            self.tabs.set(name)
+            self._on_tab_changed()
+
+    def _focus_search(self) -> None:
+        tab = self.tabs.get()
+        if not tab:
+            return
+        panel = self._ensure_panel(tab)
+        list_view = getattr(panel, "list_view", None)
+        if list_view is None:
+            return
+        focus_panel = getattr(panel, "focus_search", None)
+        if callable(focus_panel):
+            focus_panel()
+        elif getattr(list_view, "search_entry", None) is not None:
+            list_view.focus_search()
+        else:
+            entry = getattr(panel, "query", None)
+            if entry is not None:
+                entry.focus_set()
+
+    # --------------------------------------------------- player full screen
+    def _toggle_player_fullscreen(self) -> None:
+        if self._player_fullscreen:
+            self._exit_player_fullscreen()
+        else:
+            self._saved_geometry = self.geometry()
+            self._player_fullscreen = True
+            self.header.grid_remove()
+            self.nav.grid_remove()
+            self.tabs.grid_remove()
+            self.control_bar.grid_remove()
+            self.content.grid_configure(padx=0, pady=0)
+            self.content.grid_columnconfigure(0, weight=0, minsize=0)
+            self.content.grid_columnconfigure(1, weight=1, minsize=0)
+            self.content.grid_columnconfigure(2, weight=0, minsize=0)
+            # Keep VideoView and mpv's native child surface in grid throughout
+            # the transition. Unmapping/reparenting the surface can make mpv
+            # stop rendering when normal mode is restored.
+            self.video_view.grid_configure(column=0, columnspan=3, padx=0, sticky="nsew")
+            self.video_view.configure(corner_radius=0, border_width=0)
+            self.attributes("-fullscreen", True)
+            self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
+            self.video_view.update_idletasks()
+            self.after_idle(self._fit_fullscreen_player)
+            self.video_view.set_fullscreen_controls(
+                True, self.controller, self._icons, self._exit_player_fullscreen, self.settings,
+                history=self.history, on_favorite_changed=self._on_favorite_changed,
+                logos=self.logos,
+            )
+
+    def _exit_player_fullscreen(self) -> None:
+        if not self._player_fullscreen:
+            return
+        self._player_fullscreen = False
+        self.video_view.set_fullscreen_controls(
+            False, self.controller, self._icons, self._exit_player_fullscreen, self.settings,
+            history=self.history, on_favorite_changed=self._on_favorite_changed,
+            logos=self.logos,
+        )
+        self.attributes("-fullscreen", False)
+        self.geometry(self._saved_geometry or "1000x600")
+        self.header.grid()
+        self.nav.grid()
+        self.tabs.grid()
+        self.control_bar.grid()
+        self.content.grid_configure(padx=12, pady=(10, 8))
+        self.content.grid_columnconfigure(0, weight=0, minsize=0)
+        self.content.grid_columnconfigure(1, weight=1, minsize=260)
+        self.content.grid_columnconfigure(2, weight=0, minsize=0)
+        self.video_view.grid_configure(column=1, columnspan=1, padx=(0, 10), sticky="nsew")
+        self.video_view.configure(corner_radius=14, border_width=1, border_color=theme.BORDER)
+        self.video_view.update_idletasks()
+        self.after_idle(self._fit_normal_player)
+        self.after_idle(lambda: self._sync_nav_width(self.winfo_width()))
+
+    def _fit_fullscreen_player(self) -> None:
+        if not self._player_fullscreen or self._closing:
+            return
+        self.content.grid_columnconfigure(0, weight=0, minsize=0)
+        self.content.grid_columnconfigure(1, weight=1, minsize=0)
+        self.content.grid_columnconfigure(2, weight=0, minsize=0)
+        self.content.grid_rowconfigure(0, weight=1, minsize=0)
+        self.video_view.grid_configure(column=0, row=0, columnspan=3, rowspan=1,
+                                       padx=0, pady=0, sticky="nsew")
+        self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
+
+    def _fit_normal_player(self) -> None:
+        if self._player_fullscreen or self._closing:
+            return
+        self.content.grid_columnconfigure(0, weight=0, minsize=0)
+        self.content.grid_columnconfigure(1, weight=1, minsize=260)
+        self.content.grid_columnconfigure(2, weight=0, minsize=0)
+        self.video_view.grid_configure(column=1, row=0, columnspan=1,
+                                       padx=(0, 10), pady=0, sticky="nsew")
+
+    # -------------------------------------------------------------- shortcuts
+    @staticmethod
+    def _is_text_input(widget) -> bool:
+        current = widget
+        while current is not None:
+            try:
+                if isinstance(current, (tk.Entry, tk.Text, ctk.CTkEntry, ctk.CTkTextbox)):
+                    return True
+                if current.winfo_class() in ("Entry", "TEntry", "Text", "Spinbox", "TCombobox"):
+                    return True
+                current = getattr(current, "master", None)
+            except (tk.TclError, AttributeError):
+                return False
+        return False
+
+    def _on_any_click(self, event) -> None:
+        """Return focus to the window after clicking a non-input surface.
+
+        Tk frames/canvases/buttons do not always take keyboard focus on click,
+        leaving the search box focused; pressing F then typed into the search
+        box instead of toggling full screen.
+        """
+        widget = getattr(event, "widget", None)
+        if widget is None:
+            return
+        try:
+            if widget.winfo_toplevel() is not self:
+                return
+        except (tk.TclError, AttributeError):
+            return
+        if self._is_text_input(widget):
+            return
+        try:
+            self.after_idle(self._blur_stale_search)
+        except tk.TclError:
+            pass
+
+    def _blur_stale_search(self) -> None:
+        if self._closing:
+            return
+        try:
+            focused = self.focus_get()
+        except (tk.TclError, KeyError):
+            # Tk can still name a destroyed file dialog (``__tk_filedialog``).
+            return
+        if focused is None or focused is self:
+            return
+        if self._is_text_input(focused):
+            try:
+                self.focus_set()
+            except tk.TclError:
+                pass
+
+    def _bind_shortcuts(self) -> None:
+        self.bind_all("<ButtonPress-1>", self._on_any_click, add="+")
+        self.bind("<FocusIn>", self._on_focus_change, add="+")
+        self.bind("<FocusOut>", self._on_focus_change, add="+")
+        self.bind("<space>", lambda e: self._key(e, self.controller.toggle_pause))
+        self.bind("<Left>", lambda e: self._key(e, lambda: self.controller.seek_by(-self.settings.seek_step)))
+        self.bind("<Right>", lambda e: self._key(e, lambda: self.controller.seek_by(self.settings.seek_step)))
+        self.bind("<Shift-Left>", lambda e: self._key(e, lambda: self.controller.seek_by(-self.settings.seek_step_long)))
+        self.bind("<Shift-Right>", lambda e: self._key(e, lambda: self.controller.seek_by(self.settings.seek_step_long)))
+        self.bind("<Control-Up>", lambda e: self._key(e, lambda: self.controller.set_volume(self.controller.volume + 5)))
+        self.bind("<Control-Down>", lambda e: self._key(e, lambda: self.controller.set_volume(self.controller.volume - 5)))
+        self.bind("m", lambda e: self._key(e, self.controller.toggle_mute))
+        self.bind("f", lambda e: self._key(e, self._toggle_player_fullscreen))
+        self.bind("F", lambda e: self._key(e, self._toggle_player_fullscreen))
+        self.bind("<F11>", lambda _e: self._toggle_player_fullscreen())
+        self.bind("<Escape>", lambda _e: self._exit_player_fullscreen())
+        for index, (name, _glyph, _hint) in enumerate(SECTIONS, start=1):
+            self.bind(f"<Alt-KeyPress-{index}>", lambda _e, n=name: self._select_section(n))
+        self.bind("<Control-f>", lambda e: self._key(e, self._focus_search))
+
+    @classmethod
+    def _key(cls, event, action) -> None:
+        try:
+            widget = event.widget.focus_get() if hasattr(event.widget, "focus_get") else None
+        except (tk.TclError, KeyError):
+            widget = None
+        if widget is not None and cls._is_text_input(widget):
+            return
+        action()
+
+    def _on_focus_change(self, _event=None) -> None:
+        """Pause decorative animation while another app (Firefox) has focus."""
+        if self._focus_after is not None:
+            try:
+                self.after_cancel(self._focus_after)
+            except tk.TclError:
+                pass
+        try:
+            self._focus_after = self.after(80, self._apply_focus_state)
+        except tk.TclError:
+            self._focus_after = None
+
+    def _apply_focus_state(self) -> None:
+        self._focus_after = None
+        try:
+            focused = self.focus_get() is not None
+        except (tk.TclError, KeyError):
+            # Stale Tk focus paths (e.g. a closed file dialog) are harmless.
+            focused = True
+        if focused == self._app_focused:
+            return
+        self._app_focused = focused
+        if focused:
+            self._refresh_video()
+        else:
+            self.video_view.set_animating(False)
+
+    def _pump(self) -> None:
+        self._pump_id = None
+        if self._closing:
+            return
+        install_x_error_guard()
+        self.controller.pump()
+        try:
+            self._pump_id = self.after(_PUMP_MS, self._pump)
+        except tk.TclError:
+            self._pump_id = None
+
+    # ------------------------------------------------------- error reporting
+    def report_callback_exception(self, exc, val, tb) -> None:
+        """Log exceptions raised inside Tk button/key callbacks.
+
+        Tkinter catches callback errors and prints them to stderr by default;
+        routing them through the logger puts the traceback into aurorax.log too.
+        """
+        log.error("Unhandled exception in Tkinter callback", exc_info=(exc, val, tb))
+
+    # ------------------------------------------------------------------ close
+    def _on_close(self) -> None:
+        if self._closing:
+            return
+        if self.settings.confirm_exit and self.controller.status is not PlaybackStatus.STOPPED:
+            if not dialogs.ask_yes_no(self, config.APP_NAME, "Something is playing. Quit anyway?"):
+                return
+        self._closing = True
+        # In full screen the window is the display size; remember the normal
+        # window's geometry instead so the next launch isn't full-screen sized.
+        # Likewise don't persist a maximized window's size, or every launch
+        # would start with a near-fullscreen window.
+        geometry = self._saved_geometry if self._player_fullscreen and self._saved_geometry else self.geometry()
+        try:
+            window_state = self.state()
+        except tk.TclError:
+            window_state = "normal"
+        try:
+            # Tk reports "normal" for _NET_WM_STATE_MAXIMIZED windows under
+            # Xfce/openbox; -zoomed reflects the real maximized state.
+            maximized = bool(self.attributes("-zoomed"))
+        except tk.TclError:
+            maximized = False
+        if maximized or window_state in ("zoomed", "iconic", "withdrawn"):
+            geometry = None
+        if self.settings.remember_window_size:
+            match = re.match(r"(\d+)x(\d+)", geometry or "") if geometry else None
+            if match:
+                self.settings.window_width = int(match.group(1))
+                self.settings.window_height = int(match.group(2))
+        self._settings_store.save()
+        if self._pump_id is not None:
+            try:
+                self.after_cancel(self._pump_id)
+            except tk.TclError:
+                pass
+            self._pump_id = None
+        if self._copy_after is not None:
+            try:
+                self.after_cancel(self._copy_after)
+            except tk.TclError:
+                pass
+            self._copy_after = None
+        if self._focus_after is not None:
+            try:
+                self.after_cancel(self._focus_after)
+            except tk.TclError:
+                pass
+            self._focus_after = None
+        if self._theme_poll_id is not None:
+            try:
+                self.after_cancel(self._theme_poll_id)
+            except tk.TclError:
+                pass
+            self._theme_poll_id = None
+        for panel in self._panels.values():
+            list_view = getattr(panel, "list_view", None)
+            if list_view is not None:
+                list_view.shutdown()
+        self.control_bar.shutdown()
+        self.video_view.shutdown()
+        self.tasks.close()
+        self.controller.shutdown()
+        self.history.close()
+        self.destroy()

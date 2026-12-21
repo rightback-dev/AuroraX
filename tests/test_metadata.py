@@ -1,0 +1,88 @@
+"""Stream metadata normalisation used by radio/TV now-playing labels."""
+from __future__ import annotations
+
+import json
+
+from aurorax.core.metadata import (
+    clean_stream_title,
+    extract_embedded_title,
+    extract_stream_title,
+)
+
+
+def test_extract_prefers_icy_title_and_handles_streamtitle_case():
+    assert extract_stream_title(
+        {"icy-title": "Artist - Song", "title": "Station name"}
+    ) == "Artist - Song"
+    assert extract_stream_title(
+        {"StreamTitle": "Another Song", "StreamUrl": "https://example.test"}
+    ) == "Another Song"
+    assert extract_stream_title(
+        {"stream_title": "Lower Key", "title": "Other"}
+    ) == "Lower Key"
+
+
+def test_extract_combines_artist_and_title_without_repeating():
+    assert extract_stream_title({"artist": "Band", "title": "Track"}) == "Band - Track"
+    assert extract_stream_title({"artist": "Band", "title": "Band - Track"}) == "Band - Track"
+    assert extract_stream_title({"title": "Programme"}) == "Programme"
+    assert extract_stream_title({"program-title": "Late Film"}) == "Late Film"
+
+
+def test_extract_handles_bytes_control_characters_and_noise():
+    assert extract_stream_title(
+        {b"icy-title": b"Artist\x00 - Song\r\n"}
+    ) == "Artist - Song"
+    assert extract_stream_title({"icy-title": "  unknown  "}) == ""
+    assert extract_stream_title({"title": "  "}) == ""
+    assert extract_stream_title(None) == ""
+    assert extract_stream_title("not a dict") == ""
+    assert clean_stream_title("- Artist - Song |") == "Artist - Song"
+    assert len(clean_stream_title("x" * 400)) == 160
+
+
+def _syncsafe(value: int) -> bytes:
+    return bytes([
+        (value >> 21) & 0x7F, (value >> 14) & 0x7F,
+        (value >> 7) & 0x7F, value & 0x7F,
+    ])
+
+
+def make_id3_text(text: str) -> bytes:
+    payload = b"\x03" + text.encode("utf-8")
+    frame = b"TEXT" + _syncsafe(len(payload)) + b"\x00\x00" + payload
+    return b"ID3\x04\x00\x00" + _syncsafe(len(frame)) + frame
+
+
+def wrap_ts(blob: bytes) -> bytes:
+    packets = []
+    for offset in range(0, len(blob), 184):
+        chunk = blob[offset:offset + 184].ljust(184, b"\xff")
+        packets.append(b"\x47\x40\x00\x10" + chunk)
+    return b"".join(packets)
+
+
+def test_extract_embedded_rtl_song_info_from_id3_and_ts():
+    song = json.dumps({
+        "songInfo": {
+            "show": {"prg_title": "The Flight"},
+            "present": {
+                "class": "Music", "mus_art_name": "Annalisa",
+                "mus_sng_title": "Ragazza",
+            },
+        }
+    })
+    id3 = make_id3_text(song)
+    assert extract_embedded_title(id3) == "Annalisa - Ragazza"
+    assert extract_embedded_title(wrap_ts(id3)) == "Annalisa - Ragazza"
+
+    # During ads the show name is more useful than an empty song slot.
+    show_only = json.dumps({
+        "songInfo": {
+            "show": {"prg_title": "The Flight"},
+            "present": {"class": "Commercial", "title": "Advert"},
+        }
+    })
+    assert extract_embedded_title(make_id3_text(show_only)) == "The Flight"
+    assert extract_embedded_title(b"not an id3 stream") == ""
+    assert extract_embedded_title(make_id3_text("plain text")) == ""

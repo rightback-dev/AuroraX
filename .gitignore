@@ -1,0 +1,77 @@
+# Python and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+ENV/
+*.egg
+*.egg-info/
+
+# Packaging and build output
+build/
+dist/
+release/
+*.spec
+
+# Test, lint and type-check caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyre_cache/
+.pyright/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Local runtime data, settings and logs (when kept in the project folder)
+/config/
+/data/
+/logs/
+.aurorax/
+.aurorax-home/
+*.log
+*.log.*
+settings.json
+settings.json.bak
+*.corrupt
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Optional local native libraries (keep the placeholder README)
+/libs/*
+!/libs/README.md
+
+# Local environment, secrets and temporary files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.tmp
+*.bak
+*~
+
+# Editors, IDEs and OS clutter
+.vscode/
+.idea/
+*.code-workspace
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local AI/assistant instructions, not for publication
+/AGENTS.md
+/CLAUDE.md
+/opencode.json
+/.opencode/
+/.agents/

@@ -1,0 +1,341 @@
+import subprocess
+import time
+
+import pytest
+
+from aurorax.core.models import MediaKind, ResolvedStream
+from aurorax.services import ytdlp
+from aurorax.services.ytdlp import (
+    StreamPrefetcher,
+    YtDlpError,
+    expand_youtube,
+    is_youtube_url,
+    normalize_youtube_quality,
+    resolve_youtube_stream,
+    search_youtube,
+    ytdl_format_for_quality,
+)
+
+
+@pytest.mark.parametrize("quality", ["360p", "480p", "720p", "1080p", "best"])
+def test_normalize_quality_accepts_supported_values(quality):
+    assert normalize_youtube_quality(quality) == quality
+
+
+@pytest.mark.parametrize("bad", [None, "", "4k", "720", 720, True])
+def test_normalize_quality_falls_back_to_default(bad):
+    assert normalize_youtube_quality(bad) == "720p"
+
+
+def test_format_strings_respect_height_caps_and_prefer_h264():
+    for quality, height in (("360p", 360), ("480p", 480), ("720p", 720), ("1080p", 1080)):
+        fmt = ytdl_format_for_quality(quality)
+        assert fmt.startswith(f"bestvideo[height<={height}][vcodec^=avc1]+bestaudio[ext=m4a]/")
+        assert f"best[height<={height}][vcodec^=avc1]" in fmt
+        assert f"best[height<={height}]/best" in fmt
+    best = ytdl_format_for_quality("best")
+    assert "height<=" not in best
+    assert best.startswith("bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/")
+    assert ytdl_format_for_quality() == ytdl_format_for_quality("720p")
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.youtube.com/watch?v=abc", True),
+        ("https://youtube.com/watch?v=abc", True),
+        ("https://m.youtube.com/watch?v=abc", True),
+        ("https://music.youtube.com/watch?v=abc", True),
+        ("https://youtu.be/abc", True),
+        ("https://www.youtube-nocookie.com/embed/abc", True),
+        ("https://example.com/watch?v=abc", False),
+        ("https://notyoutube.com/watch?v=abc", False),
+        ("not a url", False),
+    ],
+)
+def test_is_youtube_url(url, expected):
+    assert is_youtube_url(url) is expected
+
+
+def install_fake_ytdlp(monkeypatch, stdout="", stderr=""):
+    commands = []
+
+    def fake_run(command, timeout):
+        commands.append(command)
+        return stdout, stderr
+
+    monkeypatch.setattr(ytdlp, "ytdlp_command", lambda: ["yt-dlp"])
+    monkeypatch.setattr(ytdlp, "_run_ytdlp", fake_run)
+    return commands
+
+
+SEARCH_PAYLOAD = {
+    "entries": [
+        {"ie_key": "Youtube", "id": "abc123", "title": "Song A",
+         "channel": "Channel A", "duration": 125},
+        {"ie_key": "Youtube", "id": "live789", "title": "Live Now",
+         "channel": "News", "live_status": "is_live"},
+        {"ie_key": "Youtube", "id": "abc123", "title": "Duplicate"},
+        {"ie_key": "Youtube", "id": "priv", "title": "[Private video]"},
+        {"ie_key": "Youtube", "id": "up1", "title": "Upcoming", "live_status": "is_upcoming"},
+        {"ie_key": "YoutubeTab", "id": "chan", "title": "Channel result"},
+        {"ie_key": "Youtube", "title": "No id"},
+    ],
+}
+
+
+def test_search_youtube_filters_and_formats(monkeypatch):
+    import json
+
+    commands = install_fake_ytdlp(monkeypatch, json.dumps(SEARCH_PAYLOAD))
+    result = search_youtube("hello world", limit=5)
+    assert result.query == "hello world"
+    assert len(commands) == 1
+    assert commands[0][-1] == "ytsearch5:hello world"
+    assert "--flat-playlist" in commands[0]
+
+    assert [item.title for item in result.items] == ["Song A", "Live Now"]
+    first = result.items[0]
+    assert first.uri == "https://www.youtube.com/watch?v=abc123"
+    assert first.group == "Channel A · 02:05"
+    assert first.logo == "https://i.ytimg.com/vi/abc123/mqdefault.jpg"
+    assert first.kind is MediaKind.UNKNOWN
+    second = result.items[1]
+    assert second.group == "News · LIVE"
+
+
+def test_search_youtube_respects_limit(monkeypatch):
+    import json
+
+    commands = install_fake_ytdlp(monkeypatch, json.dumps(SEARCH_PAYLOAD))
+    result = search_youtube("hello", limit=1)
+    assert len(result.items) == 1
+    assert commands[0][-1] == "ytsearch1:hello"
+
+    commands = install_fake_ytdlp(monkeypatch, json.dumps(SEARCH_PAYLOAD))
+    result = search_youtube("hello", limit=500)
+    assert commands[0][-1] == "ytsearch100:hello"
+    assert len(result.items) == 2  # only two usable entries exist
+
+
+def test_search_youtube_live_mode_filters_to_live(monkeypatch):
+    import json
+
+    commands = install_fake_ytdlp(monkeypatch, json.dumps(SEARCH_PAYLOAD))
+    result = search_youtube("news", mode="live", limit=5)
+    assert len(result.items) == 1
+    assert result.items[0].title == "Live Now"
+    assert commands[0][-1] == "ytsearch10:news"
+
+
+def test_search_youtube_music_mode(monkeypatch):
+    import json
+
+    commands = install_fake_ytdlp(monkeypatch, json.dumps(SEARCH_PAYLOAD))
+    result = search_youtube("jazz", mode="music", limit=5)
+    assert commands[0][-1] == "https://music.youtube.com/search?q=jazz"
+    assert result.items[0].kind is MediaKind.AUDIO
+    assert result.items[0].group == "YouTube Music"
+
+
+def test_search_youtube_no_results_raises(monkeypatch):
+    import json
+
+    install_fake_ytdlp(monkeypatch, json.dumps({"entries": []}))
+    with pytest.raises(YtDlpError, match="No YouTube videos were found"):
+        search_youtube("nothing")
+
+    install_fake_ytdlp(monkeypatch, json.dumps({"entries": []}))
+    with pytest.raises(YtDlpError, match="No live YouTube streams were found"):
+        search_youtube("nothing", mode="live")
+
+
+def test_search_youtube_validates_input(monkeypatch):
+    with pytest.raises(YtDlpError, match="Type something"):
+        search_youtube("   ")
+    with pytest.raises(ValueError):
+        search_youtube("query", mode="anime")
+
+
+def test_expand_youtube_playlist(monkeypatch):
+    import json
+
+    payload = {
+        "title": "My Playlist",
+        "entries": [
+            {"id": "one", "title": "First"},
+            {"id": "two", "title": "Second", "webpage_url": "https://www.youtube.com/watch?v=two"},
+            {"id": "bad", "title": "[Deleted video]"},
+            {"id": "chan", "title": "Channel", "webpage_url": "https://www.youtube.com/channel/UC123"},
+        ],
+    }
+    commands = install_fake_ytdlp(monkeypatch, json.dumps(payload))
+    result = expand_youtube("https://www.youtube.com/playlist?list=PL1")
+    assert result.title == "My Playlist"
+    assert [item.title for item in result.items] == ["First", "Second"]
+    assert result.items[0].uri == "https://www.youtube.com/watch?v=one"
+    assert result.items[0].group == "YouTube · My Playlist"
+    assert "--flat-playlist" in commands[0]
+
+
+def test_expand_youtube_single_video_and_empty_playlist(monkeypatch):
+    import json
+
+    install_fake_ytdlp(monkeypatch, json.dumps({"id": "abc", "title": "Single"}))
+    result = expand_youtube("https://youtu.be/abc")
+    assert result.title == "Single"
+    assert len(result.items) == 1
+    assert result.items[0].uri == "https://www.youtube.com/watch?v=abc"
+
+    install_fake_ytdlp(monkeypatch, json.dumps({"title": "Empty", "entries": []}))
+    with pytest.raises(YtDlpError, match="empty or unavailable"):
+        expand_youtube("https://www.youtube.com/playlist?list=empty")
+
+
+def test_resolve_youtube_stream_separate_video_and_audio(monkeypatch):
+    import json
+
+    payload = {
+        "requested_formats": [
+            {"url": "https://media.example/video?expire=2000000000", "vcodec": "avc1", "acodec": "none"},
+            {"url": "https://media.example/audio?expire=2000000500", "vcodec": "none",
+             "acodec": "mp4a", "http_headers": {"User-Agent": "TestUA"}},
+        ],
+    }
+    commands = install_fake_ytdlp(monkeypatch, json.dumps(payload))
+    stream = resolve_youtube_stream("https://youtu.be/abc", quality="480p")
+    assert stream.video_url == "https://media.example/video?expire=2000000000"
+    assert stream.audio_url == "https://media.example/audio?expire=2000000500"
+    assert stream.user_agent == ""
+    assert stream.expires_at == 2_000_000_000.0
+    assert "height<=480" in " ".join(commands[0])
+
+
+def test_resolve_youtube_stream_combined_and_errors(monkeypatch):
+    import json
+
+    combined = {"url": "https://media.example/combined", "vcodec": "avc1", "acodec": "mp4a"}
+    install_fake_ytdlp(monkeypatch, json.dumps(combined))
+    stream = resolve_youtube_stream("https://youtu.be/abc")
+    assert stream.video_url == "https://media.example/combined"
+    assert stream.audio_url is None
+    assert stream.expires_at > time.time()
+
+    install_fake_ytdlp(monkeypatch, json.dumps({"requested_formats": [
+        {"url": "https://media.example/video", "vcodec": "avc1", "acodec": "none"},
+    ]}))
+    with pytest.raises(YtDlpError, match="video-only"):
+        resolve_youtube_stream("https://youtu.be/abc")
+
+    install_fake_ytdlp(monkeypatch, json.dumps({"formats": []}))
+    with pytest.raises(YtDlpError, match="Couldn't resolve direct stream URLs"):
+        resolve_youtube_stream("https://youtu.be/abc")
+
+
+def test_run_ytdlp_nice_prefix_and_errors(monkeypatch):
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, "out\n", "err\n")
+
+    monkeypatch.setattr(ytdlp.subprocess, "run", fake_run)
+    monkeypatch.setattr(ytdlp, "_NICE", "/usr/bin/nice")
+    stdout, stderr = ytdlp._run_ytdlp(["yt-dlp", "--version"], timeout=3)
+    assert (stdout, stderr) == ("out", "err\n")
+    assert calls[0][0] == ["/usr/bin/nice", "-n", "10", "yt-dlp", "--version"]
+    assert calls[0][1]["timeout"] == 3
+
+    ytdlp._run_ytdlp(["yt-dlp", "--version"], timeout=3, low_priority=False)
+    assert calls[1][0] == ["yt-dlp", "--version"]
+
+    def missing(command, **kwargs):
+        raise FileNotFoundError("yt-dlp")
+
+    monkeypatch.setattr(ytdlp.subprocess, "run", missing)
+    with pytest.raises(YtDlpError, match="was not found"):
+        ytdlp._run_ytdlp(["yt-dlp"], timeout=3)
+
+    def timeout(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, 3)
+
+    monkeypatch.setattr(ytdlp.subprocess, "run", timeout)
+    with pytest.raises(YtDlpError) as excinfo:
+        ytdlp._run_ytdlp(["yt-dlp"], timeout=3)
+    assert str(excinfo.value) == "Timed out waiting for yt-dlp."
+
+
+def test_stream_prefetcher_caches_and_quality_changes(monkeypatch):
+    monkeypatch.setattr(ytdlp, "low_memory", lambda threshold=512: False)
+    calls = []
+    seen_events = []
+
+    def resolver(uri, *, quality=None, timeout=25.0):
+        calls.append((uri, quality))
+        seen_events.append(uri)
+        return ResolvedStream(video_url="https://v.example/" + quality, expires_at=time.time() + 3600)
+
+    prefetcher = StreamPrefetcher(resolver, quality="720p", timeout=1)
+    try:
+        uri = "https://youtu.be/abc"
+        prefetcher.prefetch(uri)
+        deadline = time.time() + 3
+        stream = None
+        while stream is None and time.time() < deadline:
+            stream = prefetcher.get(uri)
+            time.sleep(0.01)
+        assert stream is not None
+        assert stream.video_url == "https://v.example/720p"
+        assert calls == [(uri, "720p")]
+
+        # Already cached and fresh: no extra resolver work.
+        prefetcher.prefetch(uri)
+        time.sleep(0.05)
+        assert calls == [(uri, "720p")]
+
+        prefetcher.set_quality("480p")
+        assert prefetcher.get(uri) is None
+        prefetcher.prefetch(uri)
+        deadline = time.time() + 3
+        stream = None
+        while stream is None and time.time() < deadline:
+            stream = prefetcher.get(uri)
+            time.sleep(0.01)
+        assert stream is not None
+        assert stream.video_url == "https://v.example/480p"
+        assert calls[-1] == (uri, "480p")
+
+        prefetcher.invalidate(uri)
+        assert prefetcher.get(uri) is None
+        prefetcher.prefetch(uri)
+        time.sleep(0.05)
+        prefetcher.clear()
+        assert prefetcher.get(uri) is None
+    finally:
+        prefetcher.close()
+
+
+def test_stream_prefetcher_skips_low_memory(monkeypatch):
+    monkeypatch.setattr(ytdlp, "low_memory", lambda threshold=512: True)
+    calls = []
+
+    def resolver(uri, *, quality=None, timeout=25.0):
+        calls.append(uri)
+        return ResolvedStream(video_url="https://v", expires_at=time.time() + 3600)
+
+    prefetcher = StreamPrefetcher(resolver)
+    try:
+        prefetcher.prefetch("https://youtu.be/abc")
+        time.sleep(0.05)
+        assert calls == []
+        assert prefetcher.get("https://youtu.be/abc") is None
+
+        # Dropping a queued item when memory becomes tight happens at worker run.
+        monkeypatch.setattr(ytdlp, "low_memory", lambda threshold=512: False)
+        prefetcher.prefetch("https://youtu.be/abc")
+        deadline = time.time() + 3
+        while prefetcher.get("https://youtu.be/abc") is None and time.time() < deadline:
+            time.sleep(0.01)
+        assert prefetcher.get("https://youtu.be/abc") is not None
+    finally:
+        prefetcher.close()
