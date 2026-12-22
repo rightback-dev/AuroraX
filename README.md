@@ -59,9 +59,14 @@ brew install mpv
 ./run.sh
 
 # Windows
-# 1. Download libmpv from https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
-#    and put libmpv-2.dll into the "libs" folder next to this README.
-# 2. run.bat  (uses the Python launcher: py -3)
+# 1. Download the latest mpv-dev-x86_64-*.7z archive (for 64-bit Windows) from
+#    https://github.com/shinchiro/mpv-winbuild-cmake/releases
+#    (avoid i686, aarch64, or x86_64-v3 unless your CPU supports AVX2).
+# 2. Extract the .7z archive (with 7-Zip or Windows 11 Explorer) and put
+#    libmpv-2.dll into the "libs" folder next to this README.
+# 3. Download yt-dlp.exe from https://github.com/yt-dlp/yt-dlp/releases
+#    and put it into the same "libs" folder (required by libmpv for YouTube playback).
+# 4. Run run.bat (uses the Python launcher: py -3; requires 64-bit Python).
 ```
 
 `run.sh` / `run.bat` create a local virtual environment (`.venv`), install
