@@ -55,6 +55,7 @@ class Settings:
     youtube_last_query: str = ""  # remembered between runs
     youtube_quality: str = YT_QUALITY_DEFAULT  # YouTube playback quality: 360p..1080p / best
     radio_sort: str = "clickcount"  # Radio Browser ordering: clickcount/votes/bitrate/name
+    resume_playback: bool = True  # remember position in local files / YouTube videos
     playback_speed: float = 1.0  # mpv playback speed (0.5x - 2.0x)
     audio_normalize: bool = False  # mpv dynaudnorm filter
     seek_step: int = 5

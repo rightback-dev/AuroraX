@@ -13,6 +13,7 @@ from typing import Callable, Sequence
 
 import customtkinter as ctk
 
+from aurorax.core.formatting import format_time
 from aurorax.core.models import MediaItem
 from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
@@ -46,6 +47,7 @@ class MediaListView(ctk.CTkFrame):
         favorite_source: Callable[[], set[str]] | None = None,
         on_toggle_favorite: Callable[[MediaItem, bool], None] | None = None,
         on_reorder: Callable[[int, int], None] | None = None,
+        progress_source: Callable[[str], tuple[float, float] | None] | None = None,
         group_min_x: int = _MIN_GROUP_X,
         group_fraction: float = _GROUP_FRACTION,
         group_header: str = "GROUP / PATH",
@@ -58,6 +60,7 @@ class MediaListView(ctk.CTkFrame):
         self._favorite_source = favorite_source
         self._on_toggle_favorite = on_toggle_favorite
         self._on_reorder = on_reorder
+        self._progress_source = progress_source
         self._drag_origin: tuple[int, int, int] | None = None  # (item index, start x, start y)
         self._drag_droprow: int | None = None
         self._drag_active = False
@@ -67,6 +70,7 @@ class MediaListView(ctk.CTkFrame):
         self.on_add_to_favorites: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_delete: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_save_later: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_reset_position: Callable[[tuple[MediaItem, ...]], None] | None = None
         self._group_min_x = int(group_min_x)
         self._group_fraction = float(group_fraction)
         self._show_header_count = bool(show_header_count)
@@ -447,8 +451,10 @@ class MediaListView(ctk.CTkFrame):
         last = min(len(self._visible), first + int(math.ceil(canvas.winfo_height() / _ROW_H)) + 3)
         title_font = theme.font(12)
         group_font = theme.font(11)
-        title_max = (group_x - 10 if show_group else width - 8) - _TITLE_X
-        group_max = width - group_x - 8
+        badge_font = theme.font(9)
+        reserve = 104 if self._progress_source is not None else 8
+        title_max = (group_x - 10 if show_group else width - reserve) - _TITLE_X
+        group_max = width - group_x - reserve
         for row in range(first, last):
             index = self._visible[row]
             item = self._items[index]
@@ -484,6 +490,14 @@ class MediaListView(ctk.CTkFrame):
                     group_x, y + _ROW_H / 2, text=group, anchor="w",
                     fill=theme.TEXT_MUTED, font=group_font,
                 )
+            if self._progress_source is not None:
+                info = self._progress_source(item.uri)
+                if info is not None and info[0] > 3.0:
+                    badge = f"{format_time(info[0])} / {format_time(info[1])}"
+                    canvas.create_text(
+                        width - 10, y + _ROW_H / 2, text=badge, anchor="e",
+                        fill=theme.ACCENT, font=badge_font,
+                    )
         if self._drag_active and self._drag_droprow is not None:
             dy = self._drag_droprow * _ROW_H
             canvas.create_rectangle(
@@ -733,6 +747,8 @@ class MediaListView(ctk.CTkFrame):
             ))
         if callable(self.on_save_later):
             entries.append(("Save for Later", lambda: self.on_save_later(items)))
+        if callable(self.on_reset_position):
+            entries.append(("Start from beginning", lambda: self.on_reset_position(items)))
         if callable(self.on_delete):
             entries.append((None, lambda: None))
             entries.append((

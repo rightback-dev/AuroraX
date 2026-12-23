@@ -12,11 +12,12 @@ import sqlite3
 import time
 from pathlib import Path
 
+from aurorax.core.metadata import resume_key
 from aurorax.core.models import MediaItem, MediaKind
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_RECENT = 500
 
 _SCHEMA_V1 = """
@@ -63,6 +64,18 @@ BEGIN;
 ALTER TABLE recent ADD COLUMN guide_url TEXT;
 ALTER TABLE favorites ADD COLUMN guide_url TEXT;
 PRAGMA user_version = 3;
+COMMIT;
+"""
+
+_SCHEMA_V4 = """
+BEGIN;
+CREATE TABLE IF NOT EXISTS playback_positions (
+    resume_key TEXT PRIMARY KEY,
+    position   REAL NOT NULL,
+    duration   REAL NOT NULL,
+    updated    REAL NOT NULL
+);
+PRAGMA user_version = 4;
 COMMIT;
 """
 
@@ -121,6 +134,54 @@ class HistoryStore:
     def clear_recent(self) -> None:
         with self._conn:
             self._conn.execute("DELETE FROM recent")
+
+    # ------------------------------------------------------ playback positions
+    def update_position(self, uri: str, position: float, duration: float) -> None:
+        """Remember where a VOD/local item was left off."""
+        key = resume_key(uri)
+        if not key:
+            return
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO playback_positions (resume_key, position, duration, updated) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT(resume_key) DO UPDATE SET "
+                "position = excluded.position, duration = excluded.duration, "
+                "updated = excluded.updated",
+                (key, max(0.0, float(position)), max(0.0, float(duration)), time.time()),
+            )
+
+    def position_for(self, uri: str) -> float:
+        row = self._conn.execute(
+            "SELECT position FROM playback_positions WHERE resume_key = ?",
+            (resume_key(uri),),
+        ).fetchone()
+        return float(row[0]) if row is not None else 0.0
+
+    def resume_info(self, uri: str) -> tuple[float, float] | None:
+        """Return ``(position, duration)`` for a saved resume point, if any."""
+        row = self._conn.execute(
+            "SELECT position, duration FROM playback_positions WHERE resume_key = ?",
+            (resume_key(uri),),
+        ).fetchone()
+        if row is None or float(row[0]) < 3.0:
+            return None
+        return float(row[0]), float(row[1])
+
+    def clear_position(self, uri: str) -> None:
+        with self._conn:
+            self._conn.execute(
+                "DELETE FROM playback_positions WHERE resume_key = ?",
+                (resume_key(uri),),
+            )
+
+    def positions(self) -> dict[str, float]:
+        """Map canonical ``resume_key`` -> saved position for UI badges."""
+        return {
+            row[0]: float(row[1])
+            for row in self._conn.execute(
+                "SELECT resume_key, position FROM playback_positions"
+            )
+        }
 
     # -------------------------------------------------------------- favourites
     def set_favorite(self, item: MediaItem, on: bool = True) -> None:
@@ -219,6 +280,9 @@ class HistoryStore:
         if version == 2:
             conn.executescript(_SCHEMA_V3)
             version = 3
+        if version == 3:
+            conn.executescript(_SCHEMA_V4)
+            version = 4
         if version > SCHEMA_VERSION:
             log.warning("History database is newer (v%s) than this app (v%s)", version, SCHEMA_VERSION)
         return conn

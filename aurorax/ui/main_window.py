@@ -421,6 +421,8 @@ class App(ctk.CTk):
         list_view.on_add_to_favorites = lambda items, p=panel: add_selected_to_favorites(p, items)
         if callable(getattr(panel, "_remove_selected", None)):
             list_view.on_delete = lambda _items, p=panel: p._remove_selected()
+        if callable(getattr(panel, "_reset_position", None)):
+            list_view.on_reset_position = lambda items, p=panel: p._reset_position(items)
         list_view.on_save_later = self._save_for_later
 
     def _save_for_later(self, items) -> None:
@@ -464,6 +466,7 @@ class App(ctk.CTk):
         error = self.controller.last_error
         header_key = (
             current, self.controller.status, error, self.controller.stream_title,
+            self.controller.resume_notice,
         )
         if header_key != self._header_key:
             self._header_key = header_key
@@ -472,6 +475,9 @@ class App(ctk.CTk):
         if visual_key != self._state_key:
             self._state_key = visual_key
             self._refresh_video()
+        recent = self._panels.get("Recent")
+        if recent is not None and self.tabs.get() == "Recent":
+            recent.refresh()
         if error and error != self._shown_error:
             self._shown_error = error
             self.after(0, lambda message=error: self._show_playback_error(message))
@@ -502,6 +508,10 @@ class App(ctk.CTk):
                 self.header_title.set_text(current.title)
                 self.header_subtitle.set_text(f"{group}  ·  {self.controller.status.value.upper()}")
                 self.header_subtitle.configure(text_color=theme.TEXT_MUTED)
+            notice = self.controller.resume_notice
+            if notice and not error:
+                self.header_subtitle.set_text(f"{self.header_subtitle.full_text}  ·  {notice}")
+                self.header_subtitle.configure(text_color=theme.ACCENT)
             self.title(f"{stream_title or current.title} — {config.APP_NAME}")
             self.header_logo.configure(image=self.logos.photo(current, 40, lambda _p: self._refresh_header()))
             self._set_header_favorite(self.history.is_favorite(current.uri))
@@ -621,6 +631,7 @@ class App(ctk.CTk):
             self.controller.set_audio_normalize(normalize)
         else:
             s.audio_normalize = normalize
+        s.resume_playback = bool(changes.get("resume_playback", s.resume_playback))
         hardware = bool(changes["hardware_decoding"])
         if hardware != s.hardware_decoding:
             self.controller.set_hardware_decoding(hardware)
@@ -1143,6 +1154,7 @@ class App(ctk.CTk):
             return
         install_x_error_guard()
         self.controller.pump()
+        self._on_state_changed()
         try:
             self._pump_id = self.after(_PUMP_MS, self._pump)
         except tk.TclError:

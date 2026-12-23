@@ -15,6 +15,7 @@ from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus, RepeatMode
 from aurorax.engine.base import EngineEvent, EngineEventType
 from aurorax.services.controller import PlayerController
 from aurorax.services.now_playing import NowPlaying
+from aurorax.storage.history import HistoryStore
 from aurorax.storage.settings import Settings
 
 
@@ -586,3 +587,45 @@ def test_hardware_decoding_and_volume_commands_reach_engine(make_controller):
     controller.toggle_mute()
     assert controller.muted is True
     assert engine.muted is True
+
+
+def test_resume_position_saved_and_restored_for_vod_only(tmp_path):
+    engine = FakeEngine()
+    history = HistoryStore(tmp_path / "history.db")
+    try:
+        controller = PlayerController(engine, Settings(), history, prefetcher=object())
+        local = MediaItem.from_path("/tmp/episode.mp4", "Episode")
+        radio = MediaItem.from_uri(
+            "https://radio.example/live", "Radio", kind=MediaKind.AUDIO,
+        )
+
+        engine.duration = 600.0
+        controller.play_items([local])
+        engine.queue(EngineEventType.LOADED)
+        engine.position = 295.0
+        controller._last_position_save = 0.0
+        controller.pump()
+        assert history.position_for(local.uri) == 295.0
+        controller.stop()
+
+        controller.play_items([local])
+        engine.queue(EngineEventType.LOADED)
+        controller.pump()
+        assert ("seek_absolute", 295.0) in engine.calls
+        assert "Resumed at 04:55" == controller.resume_notice
+
+        # Reaching the end clears the saved position.
+        engine.queue(EngineEventType.ENDED)
+        controller.pump()
+        assert history.position_for(local.uri) == 0.0
+
+        # A live stream with no finite duration never resumes.
+        engine.calls.clear()
+        engine.duration = None
+        controller.play_items([radio])
+        engine.queue(EngineEventType.LOADED)
+        engine.position = 295.0
+        controller.pump()
+        assert ("seek_absolute", 295.0) not in engine.calls
+    finally:
+        history.close()

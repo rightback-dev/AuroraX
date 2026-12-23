@@ -30,6 +30,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   **audio normalization** (`dynaudnorm`) in Settings.
 - **M3U export/import** and persistent **reordering** (Move Up/Down,
   `Alt+↑/↓`, drag rows) for Favorites.
+- **Resume playback** for local files and YouTube videos (never IPTV/radio):
+  positions stored in SQLite schema v4 with canonical YouTube video keys,
+  `4:55 / 23:40` badges in Recent, *Start from beginning* context action,
+  brief "Resumed at …" header notice and a Settings toggle.
 
 ### Changed
 - Keyboard shortcuts dialog is now scrollable with a capped height.

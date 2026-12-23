@@ -5,6 +5,7 @@ from aurorax.core.models import (
     MediaItem,
     MediaKind,
     ResolvedStream,
+    is_resumable,
     is_stream_uri,
     kind_for_suffix,
     kind_for_uri,
@@ -106,6 +107,29 @@ def test_resolved_stream_freshness():
 )
 def test_format_time(seconds, expected):
     assert format_time(seconds) == expected
+
+
+@pytest.mark.parametrize("duration,expected", [
+    (None, False), (0, False), (-5, False), (90000, False), (600, True),
+])
+def test_is_resumable_requires_finite_duration(duration, expected):
+    local = MediaItem.from_path("/videos/episode.mp4", "Episode")
+    assert is_resumable(local, duration) is expected
+    assert is_resumable(None, 600) is False
+
+
+def test_is_resumable_excludes_live_tv_and_radio():
+    iptv = MediaItem.from_uri(
+        "https://tv.example/live.m3u8", "CNN", tvg_id="CNN.us",
+        guide_url="https://guide.example/us.xml.gz",
+    )
+    radio = MediaItem.from_uri("https://radio.example/live", "Radio", kind=MediaKind.AUDIO)
+    youtube = MediaItem.from_uri(
+        "https://youtu.be/mfOFfE5viNU", "Video", kind=MediaKind.VIDEO,
+    )
+    assert is_resumable(iptv, 3600) is False
+    assert is_resumable(radio, 3600) is False
+    assert is_resumable(youtube, 900) is True
 
 
 def test_natural_key_orders_numbers_numerically():

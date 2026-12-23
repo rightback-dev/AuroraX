@@ -176,7 +176,7 @@ def test_v1_schema_migrates_to_latest(tmp_path):
     store = HistoryStore(db)
     try:
         with sqlite3.connect(db) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == history_module.SCHEMA_VERSION == 3
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == history_module.SCHEMA_VERSION == 4
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             columns = {row[1] for row in conn.execute("PRAGMA table_info(recent)")}
         assert {"recent", "favorites", "saved_playlists"} <= tables
@@ -220,6 +220,31 @@ def test_v2_schema_migrates_and_preserves_guide_url(tmp_path):
         # Replaying an item without a guide link must not erase the stored one.
         store.record_play(MediaItem.from_uri(item.uri, "TV One"), now=20.0)
         assert store.recent()[0].guide_url == item.guide_url
+    finally:
+        store.close()
+
+
+def test_playback_positions_and_v3_to_v4_migration(tmp_path):
+    path = tmp_path / "history.db"
+    store = HistoryStore(path)
+    try:
+        a = stream_item("https://youtu.be/mfOFfE5viNU", "A")
+        b = stream_item("/videos/episode.mkv", "B")
+        store.update_position(a.uri, 295.0, 1420.0)
+        # Alternate YouTube URL for the same video resolves to the same position.
+        assert store.position_for("https://www.youtube.com/watch?v=mfOFfE5viNU") == 295.0
+        assert store.resume_info(a.uri) == (295.0, 1420.0)
+        store.update_position(b.uri, 42.0, 120.0)
+        assert set(store.positions()) == {"youtube:mfOFfE5viNU", b.uri}
+        store.clear_position(a.uri)
+        assert store.resume_info(a.uri) is None
+        assert store.resume_info(b.uri) == (42.0, 120.0)
+    finally:
+        store.close()
+    # Reopening uses the v4 schema without re-migrating.
+    store = HistoryStore(path)
+    try:
+        assert store.resume_info("/videos/episode.mkv") == (42.0, 120.0)
     finally:
         store.close()
 

@@ -360,6 +360,58 @@ def test_multi_select_add_star_and_delete(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
+def test_recent_panel_shows_resume_badge_and_can_reset(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        item = MediaItem.from_uri(
+            "https://youtu.be/mfOFfE5viNU", "Episode 1", kind=MediaKind.VIDEO,
+        )
+        app.history.record_play(item, now=1.0)
+        app.history.update_position(item.uri, 295.0, 1420.0)
+        app._select_section("Recent")
+        recent = app.recent_panel
+        recent.refresh()
+        app.update_idletasks()
+        app.update()
+        recent.list_view._paint()
+        badge_texts = [
+            recent.list_view.canvas.itemcget(i, "text")
+            for i in recent.list_view.canvas.find_all()
+            if recent.list_view.canvas.type(i) == "text"
+        ]
+        assert "04:55 / 23:40" in badge_texts
+
+        recent.list_view.reveal_index(0)
+        recent._reset_position((item,))
+        assert app.history.resume_info(item.uri) is None
+        recent.list_view._paint()
+        badge_texts = [
+            recent.list_view.canvas.itemcget(i, "text")
+            for i in recent.list_view.canvas.find_all()
+            if recent.list_view.canvas.type(i) == "text"
+        ]
+        assert "04:55 / 23:40" not in badge_texts
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_favorites_reorder_buttons_drag_and_persistence(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

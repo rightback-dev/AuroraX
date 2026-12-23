@@ -53,6 +53,7 @@ class RecentPanel(ctk.CTkFrame):
             self, self._play_from, show_search=True, empty_text="Nothing played yet.",
             search_placeholder="Search recent…",
             history=history, logos=logos,
+            progress_source=history.resume_info,
         )
         self.list_view.grid(row=1, column=0, sticky="nsew")
 
@@ -72,6 +73,14 @@ class RecentPanel(ctk.CTkFrame):
 
     def _star_selected(self) -> None:
         add_selected_to_favorites(self)
+
+    def _reset_position(self, items) -> None:
+        """Clear saved resume points so these items start from the beginning."""
+        for item in items:
+            self._history.clear_position(item.uri)
+            if self._c.current is not None and self._c.current.uri == item.uri:
+                self._c.seek_absolute(0.0)
+        self.refresh()
 
     def _clear(self) -> None:
         if dialogs.ask_yes_no(self, "Clear History", "Remove all recently played items?"):

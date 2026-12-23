@@ -530,7 +530,13 @@ class SettingsDialog(_ModalDialog):
         self._toggle_row(
             card, 8, "Hardware video decoding",
             "Use VAAPI hardware decoding when available; turn off to force software decoding.",
-            self._hwdec_var, last=True,
+            self._hwdec_var,
+        )
+        self._resume_var = ctk.BooleanVar(value=bool(settings.resume_playback))
+        self._toggle_row(
+            card, 10, "Resume playback",
+            "Remember where you stopped in local files and YouTube videos (never live TV or radio).",
+            self._resume_var, last=True,
         )
 
         # ------------------------------------------------------------- YouTube
@@ -802,6 +808,7 @@ class SettingsDialog(_ModalDialog):
             "youtube_quality": self._QUALITY_BY_LABEL.get(self._yt_quality_var.get(), "720p"),
             "playback_speed": self._speed_labels.get(self._speed_var.get(), 1.0),
             "audio_normalize": bool(self._norm_var.get()),
+            "resume_playback": bool(self._resume_var.get()),
             "hardware_decoding": bool(self._hwdec_var.get()),
             "show_audio_art": bool(self._art_var.get()),
             "always_on_top": bool(self._topmost_var.get()),

@@ -10,6 +10,17 @@ from aurorax.core.metadata import (
 )
 
 
+def test_resume_key_normalizes_youtube_links():
+    from aurorax.core.metadata import resume_key
+
+    expected = "youtube:mfOFfE5viNU"
+    assert resume_key("https://youtu.be/mfOFfE5viNU") == expected
+    assert resume_key("https://www.youtube.com/watch?v=mfOFfE5viNU&t=30") == expected
+    assert resume_key("https://www.youtube.com/embed/mfOFfE5viNU") == expected
+    assert resume_key("https://www.youtube.com/shorts/mfOFfE5viNU") == expected
+    assert resume_key("/music/episode.mp4") == "/music/episode.mp4"
+
+
 def test_extract_prefers_icy_title_and_handles_streamtitle_case():
     assert extract_stream_title(
         {"icy-title": "Artist - Song", "title": "Station name"}

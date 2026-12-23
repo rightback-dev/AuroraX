@@ -43,6 +43,28 @@ def kind_for_suffix(suffix: str) -> MediaKind:
     return MediaKind.UNKNOWN
 
 
+def is_resumable(item: "MediaItem | None", duration: float | None) -> bool:
+    """True for on-demand media (local files / YouTube VOD), never live streams.
+
+    A finite duration is required (live HLS/radio has none); IPTV channels
+    carrying EPG identifiers and internet-radio audio streams are excluded
+    explicitly even if a playlist reports a duration.
+    """
+    if item is None or duration is None:
+        return False
+    try:
+        seconds = float(duration)
+    except (TypeError, ValueError):
+        return False
+    if not 0 < seconds <= 24 * 3600:
+        return False
+    if item.tvg_id or item.guide_url:
+        return False
+    if item.kind is MediaKind.AUDIO and item.is_stream:
+        return False
+    return True
+
+
 def kind_for_uri(uri: str) -> MediaKind:
     if is_stream_uri(uri):
         suffix = posixpath.splitext(urlparse(uri).path)[1]

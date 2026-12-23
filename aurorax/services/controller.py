@@ -17,8 +17,9 @@ import time
 from queue import Empty, SimpleQueue
 from typing import Callable, Sequence
 
+from aurorax.core.formatting import format_time
 from aurorax.core.metadata import clean_stream_title
-from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus, RepeatMode
+from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus, RepeatMode, is_resumable
 from aurorax.core.play_queue import PlayQueue
 from aurorax.engine.base import EngineEventType, MediaEngine
 from aurorax.services.now_playing import NowPlaying, NowPlayingService
@@ -67,6 +68,9 @@ class PlayerController:
         self._pending_resume: float | None = None
         self._resume_uri: str | None = None
         self._resume_at: float = 0.0
+        self._last_position_save = 0.0
+        self._resumed_at: float | None = None
+        self._resumed_until = 0.0
         self._listeners: list[Callable[[], None]] = []
         self._status = PlaybackStatus.STOPPED
         self._audio_only = False
@@ -112,6 +116,13 @@ class PlayerController:
     @property
     def last_error(self) -> str | None:
         return self._error
+
+    @property
+    def resume_notice(self) -> str:
+        """Short 'Resumed at 4:55' message shown briefly after a seek."""
+        if self._resumed_at is None or time.monotonic() > self._resumed_until:
+            return ""
+        return f"Resumed at {format_time(self._resumed_at)}"
 
     @property
     def stream_title(self) -> str:
@@ -209,8 +220,10 @@ class PlayerController:
     def stop(self) -> None:
         """Stop playback. The queue and repeat/shuffle choices are kept."""
         if self._status is not PlaybackStatus.STOPPED:
+            self._maybe_save_position(force=True)
             self._engine.stop()
         self._pending_resume = None
+        self._resumed_at = None
         self._error = None
         self._stream_title = ""
         self._reset_now_playing()
@@ -354,6 +367,7 @@ class PlayerController:
     def pump(self) -> None:
         """Handle engine events. Call from the UI thread every ~100 ms."""
         self._check_sleep()
+        self._maybe_save_position()
         for event in self._engine.poll_events():
             if event.type is EngineEventType.LOADED:
                 self._error_streak = 0
@@ -370,8 +384,15 @@ class PlayerController:
                 if self._pending_resume is not None:
                     resume_at = self._pending_resume
                     self._pending_resume = None
-                    if resume_at > 0:
+                    duration = self.duration
+                    if (
+                        is_resumable(self.queue.current, duration)
+                        and 1.0 < resume_at < duration - 5.0
+                    ):
                         self._engine.seek_absolute(resume_at)
+                        self._resumed_at = resume_at
+                        self._resumed_until = time.monotonic() + 3.0
+                        self._notify()
                 # Start resolving the next item only once this one is actually
                 # playing, so prefetching never competes with the first load.
                 self._prefetch_next()
@@ -385,6 +406,7 @@ class PlayerController:
 
     def shutdown(self) -> None:
         self._shutdown = True
+        self._maybe_save_position(force=True)
         self._reset_now_playing()
         self.cancel_sleep_timer()
         self._prefetch.close()
@@ -411,6 +433,34 @@ class PlayerController:
         nxt = self.queue.peek_next(auto=True)
         if self._can_prefetch(nxt):
             self._prefetch.prefetch(nxt.uri)
+
+    def _maybe_save_position(self, *, force: bool = False) -> None:
+        """Persist the playback position of on-demand items, throttled."""
+        if self._history is None or not self._settings.resume_playback:
+            return
+        item = self.queue.current
+        if item is None or self._status is PlaybackStatus.STOPPED:
+            return
+        duration = self.duration
+        if not is_resumable(item, duration):
+            return
+        position = self.position
+        if position / duration > 0.95:
+            try:
+                self._history.clear_position(item.uri)
+            except sqlite3.Error:
+                log.exception("could not clear finished playback position")
+            return
+        if position < 3.0:
+            return
+        now = time.monotonic()
+        if not force and now - self._last_position_save < 5.0:
+            return
+        self._last_position_save = now
+        try:
+            self._history.update_position(item.uri, position, duration)
+        except sqlite3.Error:
+            log.exception("could not save playback position")
 
     def _sync_stream_title(self) -> None:
         """Pick up metadata changes reported by the engine for stream items."""
@@ -513,12 +563,18 @@ class PlayerController:
     def _start(self, item: MediaItem | None) -> None:
         if item is None:
             return
+        self._maybe_save_position(force=True)  # flush the outgoing item's position
         self._error = None
         self._stream_title = ""
+        self._resumed_at = None
         self._reset_now_playing()
-        if self._resume_uri == item.uri:
-            self._pending_resume = self._resume_at if self._resume_at > 1.0 else None
-            self._resume_uri = None
+        if self._pending_resume is None:  # preserve an explicit resume (e.g. quality reload)
+            if self._resume_uri == item.uri:
+                self._pending_resume = self._resume_at if self._resume_at > 1.0 else None
+                self._resume_uri = None
+            elif self._settings.resume_playback and self._history is not None:
+                saved = self._history.position_for(item.uri)
+                self._pending_resume = saved if saved > 3.0 else None
         self._audio_only = item.kind is MediaKind.AUDIO
         resolved = self._prefetch.get(item.uri) if self._can_prefetch(item) else None
         if resolved is not None:
@@ -531,6 +587,12 @@ class PlayerController:
         self._set_status(PlaybackStatus.PLAYING)
 
     def _on_track_ended(self) -> None:
+        finished = self.queue.current
+        if finished is not None and self._history is not None:
+            try:
+                self._history.clear_position(finished.uri)
+            except sqlite3.Error:
+                log.exception("could not clear finished playback position")
         item = self.queue.next(auto=True)
         if item is None:
             self._stream_title = ""

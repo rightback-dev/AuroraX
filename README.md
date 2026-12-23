@@ -53,6 +53,11 @@ stepper and the quality selector. Screenshots use demo data.*
   (360p / 480p / 720p / 1080p / Best) that can be changed while watching, and
   a remembered last search query (powered by `yt-dlp`, installed with the
   requirements)
+- **Resume playback** for local files and YouTube videos: your position is
+  saved automatically and restored when you play the item again, with a
+  `4:55 / 23:40` badge in the Recent tab and a right-click *Start from
+  beginning* action. Live TV/IPTV and radio are never resumed; can be turned
+  off in Settings
 - Recently played, kept in a small local SQLite database, with search and
   multi-select removal; Favorites supports **reordering** (Move Up/Down,
   `Alt+↑/↓`, drag rows, persisted in SQLite), **M3U export/import**, search and
@@ -72,7 +77,8 @@ stepper and the quality selector. Screenshots use demo data.*
   timer, copy-link button, player full screen with mouse-activated auto-hiding
   controls (F11)
 - Settings (volume, last folder, YouTube query/mode/quality, radio sort,
-  playback speed, audio normalization, window size, ...) persisted between runs
+  playback speed, audio normalization, resume playback, window size, ...)
+  persisted between runs
 
 ### Keyboard & mouse shortcuts
 

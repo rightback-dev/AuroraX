@@ -17,7 +17,8 @@ aurorax/
     fileio.py               atomic_write_text() - a crash never half-writes a file
     m3u.py                   M3U/M3U8 parser + writer (keeps tvg-id/logo/group + guide_url)
     settings.py              JSON settings, validated field-by-field
-    history.py               SQLite: recently played + favourites + saved playlists (schema v3)
+    history.py               SQLite: recently played + favourites + saved playlists
+                             + playback_positions (schema v4)
     playlist_state.py        JSON snapshot of the working playlist + resume point
   services/
     controller.py         PlayerController: the only class that drives engine+queue
@@ -178,7 +179,11 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   `data/playlist.json` (`storage/playlist_state.py`) on close and are restored on
   startup; `PlayerController.set_resume()` seeks when that item is next played.
   Favourite order is stored in SQLite via `HistoryStore.set_favorites_order()`
-  (re-stamping `added`, no schema bump).
+  (re-stamping `added`, no schema bump). Playback positions live in the v4
+  `playback_positions` table keyed by `core/metadata.resume_key()` (canonical
+  YouTube video ID or raw URI); `core/models.is_resumable()` restricts resuming
+  to finite-duration, non-EPG, non-radio items and `PlayerController` throttles
+  writes to every 5 s plus stop/track-change/close, clearing on EOF.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`

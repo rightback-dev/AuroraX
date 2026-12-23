@@ -9,9 +9,40 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 _MAX_TITLE_LEN = 160
 _PLACEHOLDERS = frozenset({"", "unknown", "n/a", "none", "-"})
+
+_YT_HOSTS = frozenset({
+    "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+    "youtube-nocookie.com", "www.youtube-nocookie.com",
+})
+
+
+def resume_key(uri: str) -> str:
+    """Canonical identity for remembering playback position.
+
+    YouTube links pointing at the same video (``youtu.be/ID``,
+    ``youtube.com/watch?v=ID``, ``/embed/ID``, ``/shorts/ID``) share one resume
+    point; every other URI is returned trimmed as-is.
+    """
+    value = (uri or "").strip()
+    try:
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        return value
+    video_id = ""
+    if host == "youtu.be":
+        video_id = parsed.path.strip("/").split("/", 1)[0]
+    elif host in _YT_HOSTS or host.endswith(".youtube.com"):
+        parts = parsed.path.split("/")
+        if parsed.path == "/watch":
+            video_id = parse_qs(parsed.query).get("v", [""])[0]
+        elif len(parts) >= 3 and parts[1] in ("embed", "shorts", "live", "v"):
+            video_id = parts[2]
+    return f"youtube:{video_id}" if video_id else value
 
 
 def _to_text(value: Any) -> str:
