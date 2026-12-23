@@ -195,7 +195,9 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   surface mapped; exiting restores the previous geometry and topmost state.
   The mini transport sits in a shaped override-redirect toplevel
   (`apply_rounded_shape`), matching the fullscreen overlay so no square backing
-  shows around its rounded corners.
+  shows around its rounded corners. `dialogs._centre()` falls back to the screen
+  centre whenever a modal is larger than its owner window (mini mode), and the
+  mini bar's `✕` (`_mini_close()`) exits mini mode before the quit confirmation.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`

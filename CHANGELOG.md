@@ -44,6 +44,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Mini-player transport now uses the same rounded, shaped override-redirect
   toplevel as the fullscreen controls, so its corners show the video instead of
   a square black backing.
+- Modals larger than their owner (e.g. quit confirmation in mini mode) now
+  centre on the screen instead of overflowing the mini window; the mini bar
+  also has a `✕` button that restores the full window before confirming quit.
 
 ### Changed
 - Keyboard shortcuts dialog is now scrollable with a capped height.

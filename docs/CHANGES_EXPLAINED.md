@@ -861,3 +861,8 @@ leaving full screen always restores the normal cursor.
 The mini transport is drawn in its own rounded, transparent-cornered floating
 window (the same technique as the fullscreen controls), so its corners show
 the video behind it instead of a square black box.
+
+Closing from mini mode is handled in two ways: the mini bar has a small `✕`
+that restores the full window before asking "Something is playing. Quit
+anyway?", and any dialog too big for the tiny mini window is centred on the
+screen instead of spilling over it.

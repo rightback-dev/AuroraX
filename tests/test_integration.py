@@ -643,6 +643,62 @@ def test_playlist_restores_on_restart_and_favorites_m3u_roundtrip(tmp_path, monk
         gc.unfreeze()
 
 
+def test_mini_close_confirmation_centers_on_screen(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import customtkinter as ctk
+
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    root = ctk.CTk()
+    try:
+        mini = ctk.CTkToplevel(root)
+        mini.geometry("340x230+1000+72")
+        mini.update_idletasks()
+        dlg = dialogs.MessageDialog(
+            mini, "Quit?", "Something is playing. Quit anyway?",
+            kind="question", choices=[("Cancel", "no"), ("Confirm", "yes")],
+        )
+        dialogs._centre(dlg, mini)
+        dlg.update_idletasks()
+        assert dlg.winfo_width() > mini.winfo_width()
+        centre_x = dlg.winfo_rootx() + dlg.winfo_width() // 2
+        assert abs(centre_x - root.winfo_screenwidth() // 2) < 30
+        dlg.destroy()
+        mini.destroy()
+    finally:
+        root.destroy()
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        called = []
+        monkeypatch.setattr(app, "_on_close", lambda: called.append(True))
+        app._mini_close()
+        assert app._mini_mode is False
+        assert called == [True]
+    finally:
+        monkeypatch.undo()
+        try:
+            app._on_close()
+        except Exception:
+            pass
+        gc.unfreeze()
+
+
 def test_mini_mode_and_queue_dialog_close_button(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

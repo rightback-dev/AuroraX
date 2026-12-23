@@ -518,6 +518,14 @@ class App(ctk.CTk):
             if icon == "play_dark":
                 self._mini_btn_play = button
             button.pack(side="left", padx=(3, 3), pady=3)
+        close = ctk.CTkButton(
+            bar, text="✕", width=30, height=30, corner_radius=10,
+            border_spacing=0, font=theme.font(10, "bold"),
+            fg_color="transparent", hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT_MUTED, command=self._mini_close,
+        )
+        close.pack(side="left", padx=(3, 3), pady=3)
+        Tooltip(close, "Close AuroraX")
         self.video_view.bind("<Configure>", lambda _e: self._position_mini_bar(), add="+")
         self.controller.subscribe(self._sync_mini_bar)
 
@@ -550,6 +558,11 @@ class App(ctk.CTk):
             )
         except tk.TclError:
             pass
+
+    def _mini_close(self) -> None:
+        """Restore the full window before the quit confirmation so it fits."""
+        self._exit_mini_mode()
+        self._on_close()
 
     def _toggle_mini_mode(self) -> None:
         if self._mini_mode:

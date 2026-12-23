@@ -42,13 +42,21 @@ def _centre(window: tk.Misc, parent: tk.Misc | None) -> None:
     w, h = window.winfo_width(), window.winfo_height()
     if w <= 1 or h <= 1:  # not mapped yet: the requested size is the best estimate
         w, h = window.winfo_reqwidth(), window.winfo_reqheight()
-    if parent is not None and parent.winfo_exists():
+    sw, sh = window.winfo_screenwidth(), window.winfo_screenheight()
+    # A dialog bigger than its owner (e.g. quit confirmation over the 340x230
+    # mini player) would spill outside it; centre those on the screen instead.
+    over_parent = (
+        parent is not None
+        and parent.winfo_exists()
+        and parent.winfo_width() >= w
+        and parent.winfo_height() >= h
+    )
+    if over_parent:
         x = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
         y = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
     else:
-        x = (window.winfo_screenwidth() - w) // 2
-        y = (window.winfo_screenheight() - h) // 2
-    sw, sh = window.winfo_screenwidth(), window.winfo_screenheight()
+        x = (sw - w) // 2
+        y = (sh - h) // 2
     window.geometry(f"+{max(0, min(x, sw - w))}+{max(0, min(y, sh - h))}")
 
 
