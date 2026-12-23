@@ -643,6 +643,55 @@ def test_playlist_restores_on_restart_and_favorites_m3u_roundtrip(tmp_path, monk
         gc.unfreeze()
 
 
+def test_mini_mode_and_queue_dialog_close_button(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        before = app.geometry()
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert app._mini_mode is True
+        assert not app.header.winfo_ismapped()
+        assert not app.nav.winfo_ismapped()
+        assert not app.control_bar.winfo_ismapped()
+        assert app._mini_bar.winfo_ismapped()
+        assert app.winfo_width() == 340 and app.winfo_height() == 230
+
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert app._mini_mode is False
+        assert app.header.winfo_ismapped()
+        assert not app._mini_bar.winfo_ismapped()
+        assert app.geometry() == before
+
+        app._open_queue()
+        dialog = app._queue_dialog
+        dialog.update_idletasks()
+        toolbar = dialog.winfo_children()[0]
+        texts = [getattr(child, "_text", "") for child in toolbar.winfo_children()]
+        assert "✕" not in texts
+        dialog.destroy()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_fullscreen_cursor_hides_with_controls(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

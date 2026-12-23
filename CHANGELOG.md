@@ -36,6 +36,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
   brief "Resumed at …" header notice and a Settings toggle.
 - Full-screen mouse cursor now hides together with the auto-hiding controls
   and returns on pointer movement or leaving full screen.
+- **Mini player** mode (`Mini` button / `Ctrl+Shift+M`): compact 340×230
+  always-on-top window docked to the side of the screen with a small transport
+  bar; restores the normal window and geometry on exit.
+- Removed the redundant close button from the Up Next queue dialog (window
+  manager `×` and `Escape` close it).
 
 ### Changed
 - Keyboard shortcuts dialog is now scrollable with a capped height.

@@ -70,6 +70,7 @@ _SHORTCUTS = (
     ("S / A", "Star / add selected item(s) to Playlist"),
     ("Right-click", "Context menu for selected row(s)"),
     ("Q", "Open the Up Next queue"),
+    ("Ctrl + Shift + M", "Toggle the mini player at the side of the screen"),
     ("Drop files / links", "Add media, M3U or stream URLs to the playlist"),
     ("Enter", "Play the selected item"),
 )
@@ -116,6 +117,10 @@ class App(ctk.CTk):
         self._icons = icons
         self._shown_error: str | None = None
         self._player_fullscreen = False
+        self._mini_mode = False
+        self._mini_saved_geometry: str | None = None
+        self._mini_bar: ctk.CTkFrame | None = None
+        self._mini_btn_play: ctk.CTkButton | None = None
         self._saved_geometry: str | None = None
         self._state_key = None
         self._header_key = None
@@ -131,6 +136,7 @@ class App(ctk.CTk):
         self._build_header(icons)
         self._build_content(icons, headless)
         self._build_transport(icons)
+        self._build_mini_bar(icons)
         self._register_drop_target()
 
         self.bind("<Configure>", self._on_root_configure, add="+")
@@ -212,6 +218,14 @@ class App(ctk.CTk):
 
         actions = ctk.CTkFrame(header, fg_color="transparent")
         actions.grid(row=0, column=3, padx=(0, 14), sticky="e")
+        self.btn_mini = ctk.CTkButton(
+            actions, text="Mini", image=icons["collapse"], compound="left",
+            width=78, height=34, corner_radius=9, border_width=1, border_color=theme.BORDER,
+            font=theme.font(11), fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT, command=self._toggle_mini_mode,
+        )
+        self.btn_mini.pack(side="left", padx=(0, 6))
+        Tooltip(self.btn_mini, "Mini player at the side of the screen (Ctrl+Shift+M)")
         self.btn_queue = ctk.CTkButton(
             actions, text="Queue", image=icons["playlist"], compound="left",
             width=88, height=34, corner_radius=9, border_width=1, border_color=theme.BORDER,
@@ -459,6 +473,113 @@ class App(ctk.CTk):
             logos=self.logos, show_now=False,
         )
         self.control_bar.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 12))
+
+    def _build_mini_bar(self, icons: dict) -> None:
+        """Compact transport shown only in mini-player mode."""
+        from aurorax.ui.widgets import tool_button
+
+        bar = ctk.CTkFrame(
+            self.video_view, fg_color=theme.SURFACE_2, corner_radius=12,
+            border_width=1, border_color=theme.BORDER,
+        )
+        self._mini_bar = bar
+        for icon, command in (
+            ("prev", self.controller.previous_track),
+            ("play_dark", self.controller.toggle_pause),
+            ("next", self.controller.next_track),
+            ("expand", self._exit_mini_mode),
+        ):
+            button = tool_button(
+                bar, icons, label="", icon=icon, command=command,
+                width=32, height=30,
+                tooltip_text={
+                    "prev": "Previous", "next": "Next",
+                    "expand": "Restore the full window",
+                }.get(icon, "Play / pause"),
+            )
+            if icon == "play_dark":
+                self._mini_btn_play = button
+            button.pack(side="left", padx=(3, 3), pady=3)
+        bar.place_forget()
+        self.controller.subscribe(self._sync_mini_bar)
+
+    def _sync_mini_bar(self) -> None:
+        if self._mini_btn_play is None or self._closing:
+            return
+        playing = self.controller.status is PlaybackStatus.PLAYING
+        try:
+            self._mini_btn_play.configure(
+                image=self._icons["pause_dark" if playing else "play_dark"]
+            )
+        except tk.TclError:
+            pass
+
+    def _toggle_mini_mode(self) -> None:
+        if self._mini_mode:
+            self._exit_mini_mode()
+        else:
+            self._enter_mini_mode()
+
+    def _enter_mini_mode(self) -> None:
+        if self._player_fullscreen:
+            self._exit_player_fullscreen()
+        if self._mini_mode:
+            return
+        self._mini_mode = True
+        self._mini_saved_geometry = self.geometry()
+        self.header.grid_remove()
+        self.nav.grid_remove()
+        self.tabs.grid_remove()
+        self.control_bar.grid_remove()
+        self.content.grid_configure(padx=0, pady=0)
+        self.content.grid_columnconfigure(0, weight=0, minsize=0)
+        self.content.grid_columnconfigure(1, weight=1, minsize=0)
+        self.content.grid_columnconfigure(2, weight=0, minsize=0)
+        # Keep VideoView and mpv's surface mapped; just give it the whole window.
+        self.video_view.grid_configure(column=0, columnspan=3, padx=0, sticky="nsew")
+        self.video_view.configure(corner_radius=0, border_width=0)
+        if self._mini_bar is not None:
+            self._mini_bar.place(relx=0.5, rely=1.0, anchor="s", y=-8)
+        mini_w, mini_h = 340, 230
+        x = max(0, self.winfo_screenwidth() - mini_w - 12)
+        y = 72
+        self.minsize(240, 180)
+        self.geometry(f"{mini_w}x{mini_h}+{x}+{y}")
+        self.resizable(False, False)
+        try:
+            self.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self._sync_mini_bar()
+
+    def _exit_mini_mode(self) -> None:
+        if not self._mini_mode:
+            return
+        self._mini_mode = False
+        if self._mini_bar is not None:
+            self._mini_bar.place_forget()
+        self.header.grid()
+        self.nav.grid()
+        self.tabs.grid()
+        self.control_bar.grid()
+        self.content.grid_configure(padx=12, pady=(10, 8))
+        self.content.grid_columnconfigure(0, weight=0, minsize=0)
+        self.content.grid_columnconfigure(1, weight=1, minsize=260)
+        self.content.grid_columnconfigure(2, weight=0, minsize=0)
+        self.video_view.grid_configure(column=1, columnspan=1, padx=(0, 10), sticky="nsew")
+        self.video_view.configure(
+            corner_radius=14, border_width=1, border_color=theme.BORDER,
+        )
+        self.minsize(880, 600)
+        self.resizable(True, True)
+        try:
+            self.attributes("-topmost", bool(self.settings.always_on_top))
+        except tk.TclError:
+            pass
+        if self._mini_saved_geometry:
+            self.geometry(self._mini_saved_geometry)
+            self._mini_saved_geometry = None
+        self.after_idle(lambda: self._sync_nav_width(self.winfo_width()))
 
     # ------------------------------------------------------------------ state
     def _on_state_changed(self) -> None:
@@ -963,6 +1084,8 @@ class App(ctk.CTk):
 
     # --------------------------------------------------- player full screen
     def _toggle_player_fullscreen(self) -> None:
+        if self._mini_mode:
+            self._exit_mini_mode()
         if self._player_fullscreen:
             self._exit_player_fullscreen()
         else:
@@ -1110,6 +1233,7 @@ class App(ctk.CTk):
         for index, (name, _glyph, _hint) in enumerate(SECTIONS, start=1):
             self.bind(f"<Alt-KeyPress-{index}>", lambda _e, n=name: self._select_section(n))
         self.bind("<Control-f>", lambda e: self._key(e, self._focus_search))
+        self.bind("<Control-Shift-M>", lambda e: self._key(e, self._toggle_mini_mode))
 
     @classmethod
     def _key(cls, event, action) -> None:
@@ -1201,7 +1325,12 @@ class App(ctk.CTk):
         # window's geometry instead so the next launch isn't full-screen sized.
         # Likewise don't persist a maximized window's size, or every launch
         # would start with a near-fullscreen window.
-        geometry = self._saved_geometry if self._player_fullscreen and self._saved_geometry else self.geometry()
+        if self._player_fullscreen and self._saved_geometry:
+            geometry = self._saved_geometry
+        elif self._mini_mode and self._mini_saved_geometry:
+            geometry = self._mini_saved_geometry
+        else:
+            geometry = self.geometry()
         try:
             window_state = self.state()
         except tk.TclError:

@@ -847,3 +847,13 @@ leaving full screen always restores the normal cursor.
 | `aurorax/ui/panels/watch_later_panel.py`, `aurorax/ui/queue_dialog.py` | New Watch Later tab and Up Next dialog |
 | `aurorax/ui/panels/{playlist,favorites,recent,radio,tv,youtube,folder}_panel.py` | Batch/reorder/star/import-export/EPG/sort wiring |
 | `aurorax/ui/main_window.py`, `aurorax/ui/video_view.py`, `aurorax/ui/controls.py`, `aurorax/ui/dialogs.py` | tkdnd drop target, resume notices, full-screen cursor hiding, scrollable shortcuts dialog, new Settings rows |
+
+## 8. Mini player and the queue dialog
+
+- **Mini** in the header (or `Ctrl+Shift+M`) turns AuroraX into a small
+  340×230 window parked at the right edge of the screen, on top of other apps,
+  with just the video and a tiny play / previous / next / restore bar. Great for
+  keeping an eye on a video while working. Click the expand button (or press
+  `Ctrl+Shift+M` again) to get the full window back with its previous size.
+- The **Up Next** dialog no longer has an extra `✕` button in its toolbar —
+  use the window's normal `×` or `Esc` to close it, just like other pop-ups.

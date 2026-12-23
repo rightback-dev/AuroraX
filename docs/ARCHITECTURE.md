@@ -189,6 +189,10 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
 - Full-screen `VideoView` hides the mouse cursor (`cursor="none"` on the root,
   view and surface) once the overlay fade completes, restoring it on pointer
   activity or exit.
+- Mini-player mode (`App._enter_mini_mode()` / `_exit_mini_mode()`) hides the
+  chrome, lowers `minsize`, places a 340×230 always-on-top window at the right
+  edge with a compact transport (`_mini_bar`), and keeps `VideoView` / mpv's
+  surface mapped; exiting restores the previous geometry and topmost state.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`

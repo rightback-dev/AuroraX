@@ -10,7 +10,7 @@ from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
 from aurorax.ui import dialogs, theme
 from aurorax.ui.media_list import MediaListView
-from aurorax.ui.widgets import Tooltip, tool_button
+from aurorax.ui.widgets import tool_button
 
 
 class QueueDialog(ctk.CTkToplevel):
@@ -42,14 +42,6 @@ class QueueDialog(ctk.CTkToplevel):
                    tooltip="Move the selected item down")
         self._tool(toolbar, icons, "Remove", "remove", self._remove_selected,
                    tooltip="Remove selected item(s) from the queue")
-        close = ctk.CTkButton(
-            toolbar, text="✕", width=32, height=32, corner_radius=10,
-            border_spacing=0, font=theme.font(10, "bold"),
-            fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
-            text_color=theme.TEXT_MUTED, command=self.destroy,
-        )
-        close.pack(side="right")
-        Tooltip(close, "Close the queue view")
 
         self.list_view = MediaListView(
             self, self._play_selected, empty_text="The playback queue is empty.",
@@ -66,6 +58,7 @@ class QueueDialog(ctk.CTkToplevel):
         self.status_label.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
 
         self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.bind("<Escape>", lambda _e: self.destroy())
         self.bind("<Destroy>", self._on_destroy, add="+")
         controller.subscribe(self._sync)
         self._sync()

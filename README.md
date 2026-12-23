@@ -33,6 +33,9 @@ stepper and the quality selector. Screenshots use demo data.*
 - **Add to Playlist** and **Star** buttons on the Radio, TV and YouTube tabs
   (and in other lists), working on the whole multi-selection, plus a themed
   right-click context menu with Add to Playlist, Star, Save for Later and Remove
+- **Mini player** (**Mini** button or `Ctrl+Shift+M`): shrink AuroraX to a
+  340×230 always-on-top window at the side of the screen with a compact
+  transport bar, so you can keep watching while you work
 - **Up Next** queue view (**Queue** button in the header or `Q`): see upcoming
   items, jump to one, move or remove queue entries
 - **Watch Later** tab for saved stream/playlist links (right-click → *Save for
@@ -95,6 +98,7 @@ stepper and the quality selector. Screenshots use demo data.*
 | Right-click | Context menu (Add, Star, Save for Later, Remove) |
 | `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist or Favorites |
 | `Q` | Open the Up Next queue |
+| `Ctrl+Shift+M` | Toggle the mini player |
 | Drop files / links | Add media, M3U or stream URLs to the Playlist |
 
 The `?` button in the header opens the full in-app shortcut reference.
