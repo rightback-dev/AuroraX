@@ -25,6 +25,7 @@ from aurorax.core.epg import (
     current_programme,
     lookup_schedule,
     match_channel_id,
+    next_programme,
     parse_xmltv_document,
 )
 from aurorax.core.models import MediaItem
@@ -37,6 +38,9 @@ _MAX_BYTES = 48_000_000  # compressed XMLTV guide; plenty for national guides
 DEFAULT_CACHE_TTL_S = 6 * 3600
 FAILURE_RETRY_S = 300
 EMPTY_RETRY_S = 300
+DEFAULT_MAX_AGE_DAYS = 60  # drop guides untouched for two months
+DEFAULT_MAX_BYTES = 150 * 1024 * 1024  # cap the cache folder at 150 MB
+_PRUNE_GRACE_S = 300  # don't unlink a file a download may still be writing
 
 # epgshare01 renames its merged guide files from time to time (US1 -> US2,
 # CA1 -> CA2, ...). Remap stale playlist links instead of failing with a 404.
@@ -107,17 +111,15 @@ class EpgService:
         self._failed_until: dict[str, float] = {}
 
     # ------------------------------------------------------------------ query
-    def lookup(self, item: MediaItem, now: float | None = None) -> Programme | None:
-        """Return the programme airing now for ``item``'s guide/channel id."""
+    def _programmes_for(self, item: MediaItem, stamp: float) -> tuple[Programme, ...]:
         guide_url = canonical_guide_url(item.guide_url or "")
         tvg_id = (item.tvg_id or "").strip()
         title = (item.title or "").strip()
         if not guide_url or (not tvg_id and not title):
-            return None
-        stamp = self._clock() if now is None else float(now)
+            return ()
         schedule, channels = self._schedule(guide_url, stamp)
         if not schedule:
-            return None
+            return ()
         programmes = lookup_schedule(schedule, tvg_id) if tvg_id else ()
         if not programmes and channels:
             # Playlist ids do not always match the guide (CBC Toronto uses
@@ -126,9 +128,72 @@ class EpgService:
             resolved = match_channel_id(channels, tvg_id, title)
             if resolved and resolved != tvg_id:
                 programmes = schedule.get(resolved) or lookup_schedule(schedule, resolved)
-        if not programmes:
-            return None
-        return current_programme(programmes, stamp)
+        return programmes
+
+    def lookup(self, item: MediaItem, now: float | None = None) -> Programme | None:
+        """Return the programme airing now for ``item``'s guide/channel id."""
+        stamp = self._clock() if now is None else float(now)
+        return current_programme(self._programmes_for(item, stamp), stamp)
+
+    def lookup_with_next(
+        self, item: MediaItem, now: float | None = None,
+    ) -> tuple[Programme | None, Programme | None]:
+        """Return ``(now, next)`` programmes from the same cached guide."""
+        stamp = self._clock() if now is None else float(now)
+        programmes = self._programmes_for(item, stamp)
+        return current_programme(programmes, stamp), next_programme(programmes, stamp)
+
+    # --------------------------------------------------------------- cleanup
+    def prune_cache(
+        self,
+        max_age_days: int | None = None,
+        max_bytes: int | None = None,
+    ) -> tuple[int, int]:
+        """Delete stale and excess ``.epg`` guides; safe from a worker thread.
+
+        Files untouched for ``max_age_days`` go first, then the least recently
+        used ones until the folder fits in ``max_bytes``. Returns
+        ``(removed_files, freed_bytes)``.
+        """
+        age_days = DEFAULT_MAX_AGE_DAYS if max_age_days is None else max_age_days
+        limit = DEFAULT_MAX_BYTES if max_bytes is None else max_bytes
+        now = self._clock()
+        cutoff = now - max(0, age_days) * 86_400
+        grace = now - _PRUNE_GRACE_S
+        try:
+            paths = list(self._dir.iterdir())
+        except OSError:
+            return (0, 0)
+
+        entries: list[tuple[float, int, Path]] = []
+        for path in paths:
+            if path.suffix not in (".epg", ".tmp"):
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            entries.append((max(info.st_atime, info.st_mtime), info.st_size, path))
+        entries.sort(key=lambda entry: entry[0])
+        total = sum(size for _, size, _ in entries)
+
+        removed = 0
+        freed = 0
+        for last_used, size, path in entries:
+            if last_used > grace:  # freshly written, a download may still own it
+                continue
+            if last_used >= cutoff and total <= limit:
+                break
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            total -= size
+            removed += 1
+            freed += size
+        if removed:
+            log.info("EPG cache pruned: %d file(s), %.1f MB freed", removed, freed / 1_048_576)
+        return (removed, freed)
 
     # -------------------------------------------------------------- internals
     def _cache_path(self, url: str) -> Path:

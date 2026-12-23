@@ -149,6 +149,14 @@ class ControlBar(ctk.CTkFrame):
         # Right: screen, volume and sleep controls.
         extras = ctk.CTkFrame(self, fg_color="transparent")
         extras.grid(row=0, column=2, sticky="e", padx=(2, 12 if not overlay else 10), pady=8)
+        self.btn_speed = ctk.CTkButton(
+            extras, text=f"{settings.playback_speed:g}×", width=46, height=34,
+            corner_radius=10, border_spacing=0, font=theme.font(11),
+            fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT, command=self._cycle_speed,
+        )
+        self.btn_speed.pack(side="left", padx=(0, 6))
+        self._speed_tooltip = Tooltip(self.btn_speed, "Playback speed (click to cycle)")
         fullscreen_icon = "exit_fullscreen" if overlay else "expand"
         self.btn_fullscreen = self._button(
             extras, fullscreen_icon, on_fullscreen or (lambda: None), size=34,
@@ -260,6 +268,13 @@ class ControlBar(ctk.CTkFrame):
         except tk.TclError:
             pass
 
+    _SPEEDS = (0.75, 1.0, 1.25, 1.5, 2.0)
+
+    def _cycle_speed(self) -> None:
+        current = self._c.speed
+        nxt = next((value for value in self._SPEEDS if value > current + 0.01), self._SPEEDS[0])
+        self._c.set_speed(nxt)
+
     def _show_sleep_dialog(self) -> None:
         minutes = dialogs.SleepTimerDialog(self._dialog_parent, self._c.sleep_remaining).show()
         if minutes is not None:
@@ -301,6 +316,9 @@ class ControlBar(ctk.CTkFrame):
             fg_color=theme.ACCENT_SOFT if shuffle_on else theme.SURFACE_2,
             hover_color=theme.ACCENT_SOFT_HOVER if shuffle_on else theme.SURFACE_3,
         )
+        speed_text = f"{self._c.speed:g}×"
+        self.btn_speed.configure(text=speed_text)
+        self._speed_tooltip.update(f"Playback speed · {speed_text}")
         self.btn_mute.configure(image=self._icons["volume_off" if self._c.muted else "volume_on"])
         volume = 0 if self._c.muted else self._c.volume
         if volume != self._last_volume_shown:

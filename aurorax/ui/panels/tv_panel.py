@@ -11,6 +11,7 @@ from aurorax import config
 from aurorax.core.countries import UnknownCountry, direct_country_code, normalize_country
 from aurorax.core.models import MediaItem
 from aurorax.services.controller import PlayerController
+from aurorax.services.epg import EpgService
 from aurorax.services.iptv_org import IptvOrg, IptvSearchResult
 from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
@@ -21,8 +22,9 @@ from aurorax.ui.filter_bar import MIN_FILTER_CHARS, RemoteFilterBar
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
 from aurorax.ui.now_playing import NowPlayingBar
+from aurorax.ui.panels import add_selected_to_favorites, add_selected_to_playlist
 from aurorax.ui.tasks import TaskRunner
-from aurorax.ui.widgets import tool_button
+from aurorax.ui.widgets import ElidedLabel, tool_button
 
 log = logging.getLogger(__name__)
 
@@ -44,21 +46,27 @@ class TVPanel(ctk.CTkFrame):
     def __init__(
         self, master, controller: PlayerController, settings: Settings,
         tasks: TaskRunner, history: HistoryStore, logos: LogoService,
-        on_path_changed=None, icons: dict | None = None,
+        on_path_changed=None, *, on_add_to_playlist=None, epg: EpgService | None = None,
+        icons: dict | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._c = controller
         self._settings = settings
         self._tasks = tasks
+        self._history = history
         self._on_path_changed = on_path_changed
+        self._on_add_to_playlist = on_add_to_playlist
         self._icons = icons or get_icons()
         self._path: str | None = None
         self._repo = IptvOrg()
         self._local_items: tuple[MediaItem, ...] = ()
         self._skipped_count = 0
         self._search_seq = 0
+        self._epg = epg or EpgService()
+        self._epg_key: tuple | None = None
+        self._epg_seq = 0
 
-        self.grid_rowconfigure(4, weight=1)
+        self.grid_rowconfigure(5, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
@@ -67,8 +75,10 @@ class TVPanel(ctk.CTkFrame):
                    tooltip="Open an M3U / M3U8 TV playlist")
         self._tool(toolbar, "Bundled", "tv", self._use_bundled, kind="soft",
                    tooltip="Load the bundled channel list")
-        self._tool(toolbar, "", "refresh", self._reload,
-                   tooltip="Reload the current playlist")
+        self._tool(toolbar, "Add", "add", self._add_selected,
+                   tooltip="Add selected channel(s) to Playlist")
+        self._tool(toolbar, "", "star", self._star_selected,
+                   tooltip="Add selected channel(s) to Favorites")
 
         self.filters = RemoteFilterBar(
             self, placeholder="Channel name or tag…",
@@ -80,16 +90,40 @@ class TVPanel(ctk.CTkFrame):
         self.country = self.filters.country
         self.btn_clear_filters = self.filters.clear_button
 
+        # Reload sits beside the status line so Add and Favourite can stay
+        # together in the toolbar without clipping on narrow windows.
+        status_row = ctk.CTkFrame(self, fg_color="transparent")
+        status_row.grid(row=2, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
         self.status_label = ctk.CTkLabel(
-            self, text="", anchor="w", text_color=theme.TEXT_DIM, font=theme.font(10), height=18
+            status_row, text="", anchor="w", text_color=theme.TEXT_DIM,
+            font=theme.font(10), height=18,
         )
-        self.status_label.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 4))
+        self.status_label.pack(side="left", fill="x", expand=True)
+        tool_button(
+            status_row, self._icons, label="", icon="refresh",
+            command=self._reload, width=32, height=30,
+            tooltip_text="Reload the current playlist",
+        ).pack(side="right")
+
+        epg_strip = ctk.CTkFrame(self, height=26, fg_color=theme.SURFACE_2, corner_radius=8)
+        epg_strip.grid(row=4, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
+        epg_strip.grid_propagate(False)
+        self.epg_now = ElidedLabel(
+            epg_strip, text="Now: —", anchor="w", font=theme.font(10),
+            text_color=theme.TEXT_MUTED, height=20,
+        )
+        self.epg_now.pack(side="left", fill="x", expand=True, padx=(10, 4))
+        self.epg_next = ElidedLabel(
+            epg_strip, text="Next: —", anchor="e", font=theme.font(10),
+            text_color=theme.TEXT_DIM, height=20,
+        )
+        self.epg_next.pack(side="left", fill="x", expand=True, padx=(4, 10))
 
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Open an .m3u/.m3u8 TV playlist to begin.",
             show_search=False, history=history, logos=logos,
         )
-        self.list_view.grid(row=4, column=0, sticky="nsew")
+        self.list_view.grid(row=5, column=0, sticky="nsew")
         self.now_playing = NowPlayingBar(
             self, controller, self.list_view, logos, icons=self._icons,
             kind_label="TV channel", on_locate=self._locate_playing,
@@ -160,10 +194,47 @@ class TVPanel(ctk.CTkFrame):
     def _play_from(self, index: int) -> None:
         self._c.play_items(self.list_view.items, start=index)
 
+    def _add_selected(self) -> None:
+        add_selected_to_playlist(self)
+
+    def _star_selected(self) -> None:
+        add_selected_to_favorites(self)
+
     def _sync_playing_row(self) -> None:
+        from aurorax.core.models import PlaybackStatus
+
         current = self._c.current
         self.list_view.set_current_item(current)
         self.now_playing.sync()
+        key = (
+            (current.uri, current.tvg_id, current.guide_url) if current is not None else None,
+            self._c.status,
+        )
+        if key == self._epg_key:
+            return
+        self._epg_key = key
+        self._epg_seq += 1
+        seq = self._epg_seq
+        if current is None or self._c.status is PlaybackStatus.STOPPED:
+            self.epg_now.set_text("Now: —")
+            self.epg_next.set_text("Next: —")
+            return
+        self._tasks.submit(
+            lambda item=current: self._epg.lookup_with_next(item),
+            lambda result: self._on_epg(result, seq),
+            lambda _exc: None,
+        )
+
+    def _on_epg(self, result, seq: int) -> None:
+        if seq != self._epg_seq:
+            return
+        now_programme, next_programme = result
+        self.epg_now.set_text(
+            f"Now: {now_programme.title}" if now_programme else "Now: No guide available"
+        )
+        self.epg_next.set_text(
+            f"Next: {next_programme.title}" if next_programme else ""
+        )
 
     def _can_locate_playing(self, item: MediaItem) -> bool:
         if not (self.query.get().strip() or self.country.get().strip()):

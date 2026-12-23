@@ -7,28 +7,36 @@ import os
 import re
 import sys
 import tkinter as tk
+from pathlib import Path
 
 import customtkinter as ctk
 from PIL import ImageTk
 
 from aurorax import config
-from aurorax.core.models import PlaybackStatus
+from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS
+from aurorax.core.models import MediaItem, PlaybackStatus, is_stream_uri
 from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
 from aurorax.services.controller import PlayerController
+from aurorax.services.epg import EpgService
 from aurorax.services.logos import LogoService
 from aurorax.services.now_playing import NowPlayingService
 from aurorax.storage.history import HistoryStore
+from aurorax.storage.m3u import parse_m3u_file
+from aurorax.storage.playlist_state import load_playlist, save_playlist
 from aurorax.storage.settings import SettingsStore
 from aurorax.ui import dialogs, theme
 from aurorax.ui.controls import ControlBar
 from aurorax.ui.icons import load_icons
+from aurorax.ui.panels import add_selected_to_favorites, add_selected_to_playlist
 from aurorax.ui.panels.favorites_panel import FavoritesPanel
 from aurorax.ui.panels.folder_panel import FolderPanel
 from aurorax.ui.panels.playlist_panel import PlaylistPanel
 from aurorax.ui.panels.radio_panel import RadioPanel
 from aurorax.ui.panels.recent_panel import RecentPanel
 from aurorax.ui.panels.tv_panel import TVPanel
+from aurorax.ui.panels.watch_later_panel import WatchLaterPanel
 from aurorax.ui.panels.youtube_panel import YouTubePanel
+from aurorax.ui.queue_dialog import QueueDialog
 from aurorax.ui.sidebar import SECTIONS, LibrarySidebar, NavigationSidebar
 from aurorax.ui.tasks import TaskRunner
 from aurorax.ui.video_view import VideoView
@@ -49,9 +57,20 @@ _SHORTCUTS = (
     ("F / F11", "Toggle full screen"),
     ("Esc", "Exit full screen"),
     ("Double-click", "Toggle full screen on video"),
-    ("Alt + 1…7", "Switch library section"),
+    ("Alt + 1…8", "Switch library section"),
     ("Ctrl + F", "Focus the list search box"),
     ("↑ / ↓", "Move selection in a list"),
+    ("Ctrl / Shift + Click", "Select multiple items in a list"),
+    ("Shift + ↑ / ↓", "Extend selection in a list"),
+    ("Ctrl + A", "Select all visible items in a list"),
+    ("Alt + ↑ / ↓", "Move the selected playlist item up / down"),
+    ("Ctrl + Shift + ↑ / ↓", "Move selected playlist rows as a block"),
+    ("Drag rows", "Reorder the playlist"),
+    ("Delete", "Remove selected item(s)"),
+    ("S / A", "Star / add selected item(s) to Playlist"),
+    ("Right-click", "Context menu for selected row(s)"),
+    ("Q", "Open the Up Next queue"),
+    ("Drop files / links", "Add media, M3U or stream URLs to the playlist"),
     ("Enter", "Play the selected item"),
 )
 
@@ -67,6 +86,7 @@ class App(ctk.CTk):
 
         super().__init__()
         install_x_error_guard()
+        self._dnd_available = self._load_tkdnd()
         self._settings_store = settings_store
         self.settings = settings
         self.configure(fg_color=theme.BG)
@@ -87,7 +107,11 @@ class App(ctk.CTk):
         self.history = HistoryStore(config.data_dir() / "history.db")
         self.tasks = TaskRunner(self)
         self.logos = LogoService(self.tasks)
-        self.now_playing = NowPlayingService()
+        self.epg = EpgService()
+        self.tasks.submit(
+            self.epg.prune_cache, lambda _result: None, lambda _exc: None,
+        )
+        self.now_playing = NowPlayingService(epg=self.epg)
         icons = load_icons()
         self._icons = icons
         self._shown_error: str | None = None
@@ -102,10 +126,12 @@ class App(ctk.CTk):
         self._theme_poll_id: str | None = None
         self._closing = False
         self._nav_compact: bool | None = None
+        self._playlist_state_path = config.data_dir() / "playlist.json"
 
         self._build_header(icons)
         self._build_content(icons, headless)
         self._build_transport(icons)
+        self._register_drop_target()
 
         self.bind("<Configure>", self._on_root_configure, add="+")
         self._bind_shortcuts()
@@ -186,6 +212,14 @@ class App(ctk.CTk):
 
         actions = ctk.CTkFrame(header, fg_color="transparent")
         actions.grid(row=0, column=3, padx=(0, 14), sticky="e")
+        self.btn_queue = ctk.CTkButton(
+            actions, text="Queue", image=icons["playlist"], compound="left",
+            width=88, height=34, corner_radius=9, border_width=1, border_color=theme.BORDER,
+            font=theme.font(11), fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT, command=self._open_queue,
+        )
+        self.btn_queue.pack(side="left", padx=(0, 6))
+        Tooltip(self.btn_queue, "Show the playback queue (Up Next)")
         self.btn_copy = ctk.CTkButton(
             actions, text="Copy link", image=icons["copy"], compound="left",
             width=96, height=34, corner_radius=9, border_width=1, border_color=theme.BORDER,
@@ -253,6 +287,8 @@ class App(ctk.CTk):
                 enable_ytdl=self.settings.enable_ytdl,
                 youtube_quality=self.settings.youtube_quality,
                 hardware_decoding=self.settings.hardware_decoding,
+                speed=self.settings.playback_speed,
+                audio_normalize=self.settings.audio_normalize,
                 headless=headless,
             )
         except MpvEngineError as exc:
@@ -284,10 +320,25 @@ class App(ctk.CTk):
             self.tasks, self.history, self.logos, icons=icons,
         )
         self.playlist_panel.grid(row=0, column=0, sticky="nsew")
-        self.playlist_panel.list_view.on_favorite_changed = self._on_favorite_changed
+        self._wire_list_view(self.playlist_panel)
         self._panels["Playlist"] = self.playlist_panel
         tabs.set("Playlist")
         nav.set_active("Playlist")
+        self._restore_playlist()
+
+    def _restore_playlist(self) -> None:
+        state = load_playlist(self._playlist_state_path)
+        if not state.items:
+            return
+        self.playlist_panel.list_view.set_items(state.items)
+        start = next(
+            (index for index, item in enumerate(state.items) if item.uri == state.current_uri),
+            0,
+        )
+        self.controller.queue.load(state.items, start=start)
+        current = state.items[start]
+        if not current.is_stream and state.position > 1.0:
+            self.controller.set_resume(current.uri, state.position)
 
     def _on_root_configure(self, event) -> None:
         if getattr(event, "widget", None) is not self:
@@ -314,7 +365,8 @@ class App(ctk.CTk):
         if name == "TV":
             panel = TVPanel(
                 frame, self.controller, self.settings, self.tasks, self.history, self.logos,
-                on_path_changed=lambda: self._settings_store.save(), icons=icons,
+                on_path_changed=lambda: self._settings_store.save(),
+                on_add_to_playlist=self._add_to_playlist, epg=self.epg, icons=icons,
             )
             self.tv_panel = panel
         elif name == "Folder":
@@ -327,10 +379,23 @@ class App(ctk.CTk):
             panel = RecentPanel(frame, self.controller, self.history, self.logos, icons=icons)
             self.recent_panel = panel
         elif name == "Favorites":
-            panel = FavoritesPanel(frame, self.controller, self.history, self.logos, icons=icons)
+            panel = FavoritesPanel(
+                frame, self.controller, self.history, self.logos,
+                tasks=self.tasks, icons=icons,
+            )
             self.favorites_panel = panel
+        elif name == "Watch Later":
+            panel = WatchLaterPanel(
+                frame, self.controller, self.history, self.logos,
+                on_add_to_playlist=self._add_to_playlist, icons=icons,
+            )
+            self.watch_later_panel = panel
         elif name == "Radio":
-            panel = RadioPanel(frame, self.controller, self.tasks, self.history, self.logos, icons=icons)
+            panel = RadioPanel(
+                frame, self.controller, self.tasks, self.history, self.logos,
+                settings=self.settings, on_add_to_playlist=self._add_to_playlist,
+                on_settings_changed=lambda: self._settings_store.save(), icons=icons,
+            )
             self.radio_panel = panel
         elif name == "YouTube":
             panel = YouTubePanel(
@@ -342,11 +407,47 @@ class App(ctk.CTk):
         else:
             return None
         panel.grid(row=0, column=0, sticky="nsew")
-        list_view = getattr(panel, "list_view", None)
-        if list_view is not None:
-            list_view.on_favorite_changed = self._on_favorite_changed
+        self._wire_list_view(panel)
         self._panels[name] = panel
         return panel
+
+    def _wire_list_view(self, panel) -> None:
+        """Attach context-menu / keyboard batch actions to a panel's list."""
+        list_view = getattr(panel, "list_view", None)
+        if list_view is None:
+            return
+        list_view.on_favorite_changed = self._on_favorite_changed
+        list_view.on_add_to_playlist = lambda items, p=panel: add_selected_to_playlist(p, items)
+        list_view.on_add_to_favorites = lambda items, p=panel: add_selected_to_favorites(p, items)
+        if callable(getattr(panel, "_remove_selected", None)):
+            list_view.on_delete = lambda _items, p=panel: p._remove_selected()
+        list_view.on_save_later = self._save_for_later
+
+    def _save_for_later(self, items) -> None:
+        """Save stream/playlist links to Watch Later (or remove if all saved)."""
+        if not items:
+            return
+        saved = {item.uri for item in self.history.saved_playlists()}
+        new_uris = {item.uri for item in items}
+        remove = new_uris <= saved
+        for item in items:
+            self.history.set_playlist_saved(item, not remove)
+        watch_later = self._panels.get("Watch Later")
+        if watch_later is not None:
+            watch_later.refresh()
+        verb = "Removed" if remove else "Saved"
+        noun = "item" if len(items) == 1 else "items"
+        self.header_subtitle.set_text(f"{verb} {len(items)} {noun} {'from' if remove else 'in'} Watch Later")
+        self.header_subtitle.configure(text_color=theme.ACCENT)
+        if self._copy_after is not None:
+            try:
+                self.after_cancel(self._copy_after)
+            except tk.TclError:
+                pass
+        try:
+            self._copy_after = self.after(2500, self._restore_header)
+        except tk.TclError:
+            self._copy_after = None
 
     def _build_transport(self, icons: dict) -> None:
         self.control_bar = ControlBar(
@@ -510,6 +611,16 @@ class App(ctk.CTk):
             self.controller.set_ytdl_enabled(enable_ytdl)
         else:
             s.enable_ytdl = enable_ytdl
+        speed = float(changes.get("playback_speed", s.playback_speed))
+        if abs(speed - s.playback_speed) > 0.01:
+            self.controller.set_speed(speed)
+        else:
+            s.playback_speed = speed
+        normalize = bool(changes.get("audio_normalize", s.audio_normalize))
+        if normalize != s.audio_normalize:
+            self.controller.set_audio_normalize(normalize)
+        else:
+            s.audio_normalize = normalize
         hardware = bool(changes["hardware_decoding"])
         if hardware != s.hardware_decoding:
             self.controller.set_hardware_decoding(hardware)
@@ -643,6 +754,20 @@ class App(ctk.CTk):
         self._copy_after = None
         self._refresh_header()
 
+    def _open_queue(self) -> None:
+        dialog = getattr(self, "_queue_dialog", None)
+        if dialog is not None:
+            try:
+                if dialog.winfo_exists():
+                    dialog.lift()
+                    dialog.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        self._queue_dialog = QueueDialog(
+            self, self.controller, self._icons, self.history, self.logos,
+        )
+
     def _enable_youtube(self) -> None:
         """Turn on yt-dlp support from the YouTube tab and persist the choice."""
         if self.settings.enable_ytdl:
@@ -657,6 +782,110 @@ class App(ctk.CTk):
         if not callable(add_items):
             return 0
         return add_items(items)
+
+    # ----------------------------------------------------------- drag & drop
+    def _load_tkdnd(self) -> bool:
+        """Load the bundled tkdnd extension into this Tk interpreter."""
+        try:
+            from tkinterDnD.dnd import DnDWrapper
+            from tkinterDnD.tk import _init_tkdnd
+        except ImportError:
+            return False
+        try:
+            _init_tkdnd(self)
+            self._subst_format_dnd = DnDWrapper._subst_format_dnd
+            self._subst_format_str_dnd = DnDWrapper._subst_format_str_dnd
+            for name in (
+                "_substitute_dnd", "_dnd_bind", "dnd_bind",
+                "register_drop_target", "unregister_drop_target",
+            ):
+                setattr(self, name, getattr(DnDWrapper, name).__get__(self, type(self)))
+            return True
+        except Exception:  # noqa: BLE001 - drag & drop is optional
+            log.debug("could not load tkdnd", exc_info=True)
+            return False
+
+    def _register_drop_target(self) -> None:
+        """Accept files, M3U playlists and stream links dropped onto the window."""
+        if self._dnd_available:
+            try:
+                self.register_drop_target("DND_Files DND_Text")
+                self.dnd_bind("<<Drop:File>>", self._on_drop)
+                self.dnd_bind("<<Drop:Text>>", self._on_drop)
+                self.dnd_bind("<<DragEnter>>", self._on_drag_enter)
+                self.dnd_bind("<<DropLeave>>", self._on_drag_leave)
+                return
+            except (tk.TclError, AttributeError):
+                log.debug("tkdnd registration failed", exc_info=True)
+        registered = False
+        for kind in ("DND_FILES", "DND_TEXT"):
+            try:
+                self.drop_target_register(kind)
+                registered = True
+            except (tk.TclError, AttributeError):
+                log.debug("drag-and-drop (%s) unavailable on this platform", kind)
+        if registered:
+            try:
+                self.dnd_bind("<<Drop>>", self._on_drop)
+                self.dnd_bind("<<DragEnter>>", self._on_drag_enter)
+                self.dnd_bind("<<DragLeave>>", self._on_drag_leave)
+            except (tk.TclError, AttributeError):
+                log.debug("could not bind drag-and-drop events")
+
+    def _on_drag_enter(self, _event=None) -> None:
+        if self._closing:
+            return
+        try:
+            self.tabs.configure(border_color=theme.ACCENT, border_width=2)
+        except tk.TclError:
+            pass
+
+    def _on_drag_leave(self, _event=None) -> None:
+        try:
+            self.tabs.configure(border_color=theme.BORDER, border_width=1)
+        except tk.TclError:
+            pass
+
+    def _on_drop(self, event) -> None:
+        self._on_drag_leave()
+        try:
+            entries = self.tk.splitlist(event.data)
+        except tk.TclError:
+            entries = [event.data]
+        items: list[MediaItem] = []
+        for raw in entries:
+            value = str(raw).strip()
+            if not value:
+                continue
+            if is_stream_uri(value):
+                from aurorax.services.ytdlp import is_youtube_url
+                if is_youtube_url(value) and self.settings.enable_ytdl:
+                    self.playlist_panel._add_youtube(value)
+                else:
+                    items.append(MediaItem.from_uri(value, title=value))
+                continue
+            path = Path(value)
+            if path.suffix.lower() in PLAYLIST_EXTS and path.is_file():
+                self._tasks.submit(
+                    lambda p=value: parse_m3u_file(p),
+                    self._on_drop_imported, self._on_drop_import_failed,
+                )
+                continue
+            if path.suffix.lower() in MEDIA_EXTS or path.is_file():
+                items.append(MediaItem.from_path(path))
+        if items:
+            self.playlist_panel.add_items(items)
+            self._select_section("Playlist")
+
+    def _on_drop_imported(self, result) -> None:
+        if result.items:
+            self.playlist_panel.add_items(result.items)
+            self._select_section("Playlist")
+        else:
+            dialogs.show_info(self, "Drop Playlist", "That playlist contained no playable entries.")
+
+    def _on_drop_import_failed(self, exc: Exception) -> None:
+        dialogs.show_error(self, "Drop Playlist", f"Could not read that playlist: {exc}")
 
     def _on_favorite_changed(self) -> None:
         current = self.controller.current
@@ -693,7 +922,7 @@ class App(ctk.CTk):
         panel = self._ensure_panel(tab)
         if tab == "Recent" and panel is not None:
             panel.refresh()
-        elif tab == "Favorites" and panel is not None:
+        elif tab in ("Favorites", "Watch Later") and panel is not None:
             panel.refresh()
 
     def _select_section(self, name: str) -> None:
@@ -861,6 +1090,8 @@ class App(ctk.CTk):
         self.bind("<Control-Up>", lambda e: self._key(e, lambda: self.controller.set_volume(self.controller.volume + 5)))
         self.bind("<Control-Down>", lambda e: self._key(e, lambda: self.controller.set_volume(self.controller.volume - 5)))
         self.bind("m", lambda e: self._key(e, self.controller.toggle_mute))
+        self.bind("q", lambda e: self._key(e, self._open_queue))
+        self.bind("Q", lambda e: self._key(e, self._open_queue))
         self.bind("f", lambda e: self._key(e, self._toggle_player_fullscreen))
         self.bind("F", lambda e: self._key(e, self._toggle_player_fullscreen))
         self.bind("<F11>", lambda _e: self._toggle_player_fullscreen())
@@ -917,6 +1148,26 @@ class App(ctk.CTk):
         except tk.TclError:
             self._pump_id = None
 
+    def _save_playlist_state(self) -> None:
+        current = self.controller.current
+        saved = load_playlist(self._playlist_state_path)
+        if (
+            current is not None
+            and not current.is_stream
+            and self.controller.status is not PlaybackStatus.STOPPED
+        ):
+            position = self.controller.position
+        elif current is not None and current.uri == saved.current_uri:
+            position = saved.position  # keep the resume point while stopped
+        else:
+            position = 0.0
+        save_playlist(
+            self._playlist_state_path,
+            self.playlist_panel.list_view.items,
+            current.uri if current is not None else "",
+            position,
+        )
+
     # ------------------------------------------------------- error reporting
     def report_callback_exception(self, exc, val, tb) -> None:
         """Log exceptions raised inside Tk button/key callbacks.
@@ -957,6 +1208,7 @@ class App(ctk.CTk):
                 self.settings.window_width = int(match.group(1))
                 self.settings.window_height = int(match.group(2))
         self._settings_store.save()
+        self._save_playlist_state()
         if self._pump_id is not None:
             try:
                 self.after_cancel(self._pump_id)

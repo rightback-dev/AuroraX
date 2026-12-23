@@ -21,6 +21,7 @@ from aurorax.storage.settings import Settings
 from aurorax.ui import dialogs, theme
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
+from aurorax.ui.panels import add_selected_to_favorites, add_selected_to_playlist
 from aurorax.ui.tasks import TaskRunner
 from aurorax.ui.widgets import Tooltip, styled_entry, tool_button
 
@@ -123,6 +124,18 @@ class YouTubePanel(ctk.CTkFrame):
             tooltip_text="Play every result from the top", height=32,
         )
         self.btn_play_all.grid(row=0, column=1)
+        self.btn_add_one = tool_button(
+            controls, self._icons, label="", icon="add",
+            command=self._add_selected, kind="secondary",
+            tooltip_text="Add selected video(s) to Playlist", width=32, height=32,
+        )
+        self.btn_add_one.grid(row=0, column=2, padx=(4, 0))
+        self.btn_star = tool_button(
+            controls, self._icons, label="", icon="star",
+            command=self._star_selected, kind="secondary",
+            tooltip_text="Add selected video(s) to Favorites", width=32, height=32,
+        )
+        self.btn_star.grid(row=0, column=3, padx=(4, 0))
 
         # Row 2: result quantity stepper on the left, actions on the right.
         # The spacer column keeps both groups tidy at any panel width.
@@ -274,6 +287,7 @@ class YouTubePanel(ctk.CTkFrame):
         state = "normal" if enabled else "disabled"
         try:
             self.btn_play_all.configure(state=state)
+            self.btn_add_one.configure(state=state)
             self.btn_add.configure(state=state)
             self.btn_copy.configure(state=state)
             self.btn_refresh.configure(state="normal" if self.search_entry.get().strip() else state)
@@ -475,6 +489,12 @@ class YouTubePanel(ctk.CTkFrame):
             return
         self._c.play_items(items, start=0)
         self._set_status(f"Playing {len(items)} YouTube result(s).")
+
+    def _add_selected(self) -> None:
+        add_selected_to_playlist(self)
+
+    def _star_selected(self) -> None:
+        add_selected_to_favorites(self)
 
     def _add_all(self) -> None:
         items = self.list_view.items

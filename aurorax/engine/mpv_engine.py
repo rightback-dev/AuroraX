@@ -88,6 +88,8 @@ class MpvEngine:
         enable_ytdl: bool = False,
         youtube_quality: str = "720p",
         hardware_decoding: bool = True,
+        speed: float = 1.0,
+        audio_normalize: bool = False,
         headless: bool = False,
     ) -> None:
         _prepare_library_search_path()
@@ -151,6 +153,8 @@ class MpvEngine:
             # A slightly deeper audio buffer rides out CPU spikes (Firefox
             # opening, background updates) instead of clicking/dropping out.
             audio_buffer=0.5,
+            speed=max(0.5, min(2.0, float(speed or 1.0))),
+            af="lavfi=[dynaudnorm]" if audio_normalize else "",
         )
         if window_id is not None:
             options["wid"] = str(window_id)
@@ -282,6 +286,15 @@ class MpvEngine:
     def set_video_enabled(self, enabled: bool) -> None:
         self._mpv["vid"] = "auto" if enabled else "no"
 
+    def set_speed(self, speed: float) -> None:
+        self._mpv.speed = max(0.5, min(2.0, float(speed)))
+
+    def set_audio_normalize(self, enabled: bool) -> None:
+        try:
+            self._mpv["af"] = "lavfi=[dynaudnorm]" if enabled else ""
+        except Exception:  # noqa: BLE001 - older libmpv without dynaudnorm
+            log.debug("could not toggle audio normalization", exc_info=True)
+
     def set_ytdl_enabled(self, enabled: bool) -> None:
         self._ytdl_enabled = bool(enabled)
         if self._mpv is not None:
@@ -317,6 +330,14 @@ class MpvEngine:
     def shutdown(self) -> None:
         mpv_instance, self._mpv = self._mpv, None
         if mpv_instance is not None:
+            try:
+                mpv_instance.stop()
+            except Exception:  # noqa: BLE001 - stop playback before terminating
+                pass
+            try:
+                mpv_instance["af"] = ""
+            except Exception:  # noqa: BLE001 - clear filters before terminating
+                pass
             try:
                 mpv_instance.terminate()
             except Exception:  # noqa: BLE001

@@ -12,6 +12,7 @@ from aurorax.storage.history import HistoryStore
 from aurorax.ui import dialogs
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
+from aurorax.ui.panels import add_selected_to_favorites
 from aurorax.ui.widgets import tool_button
 
 
@@ -41,6 +42,11 @@ class RecentPanel(ctk.CTkFrame):
             toolbar, self._icons, label="Clear History", icon="trash",
             command=self._clear, kind="danger",
             tooltip_text="Remove all recently played items",
+        ).pack(side="left", padx=(0, 4))
+        tool_button(
+            toolbar, self._icons, label="", icon="star",
+            command=self._star_selected, width=32,
+            tooltip_text="Add selected item(s) to Favorites",
         ).pack(side="left")
 
         self.list_view = MediaListView(
@@ -57,12 +63,15 @@ class RecentPanel(ctk.CTkFrame):
         self._c.play_items(self.list_view.items, start=index)
 
     def _remove_selected(self) -> None:
-        index = self.list_view.selected_index()
-        if index is None:
+        items = self.list_view.selected_items()
+        if not items:
             return
-        item = self.list_view.items[index]
-        self._history.remove_recent(item.uri)
+        for item in items:
+            self._history.remove_recent(item.uri)
         self.refresh()
+
+    def _star_selected(self) -> None:
+        add_selected_to_favorites(self)
 
     def _clear(self) -> None:
         if dialogs.ask_yes_no(self, "Clear History", "Remove all recently played items?"):

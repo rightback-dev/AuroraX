@@ -629,3 +629,14 @@ def current_programme(
             if active is None or programme.start >= active.start:
                 active = programme
     return active
+
+
+def next_programme(
+    programmes: tuple[Programme, ...] | list[Programme], now: float | None = None,
+) -> Programme | None:
+    """Return the earliest programme starting at or after ``now``."""
+    stamp = time.time() if now is None else now
+    upcoming = [programme for programme in programmes if programme.start >= stamp]
+    if not upcoming:
+        return None
+    return min(upcoming, key=lambda programme: programme.start)

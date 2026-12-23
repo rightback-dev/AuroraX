@@ -4,6 +4,36 @@ All notable changes to AuroraX (project name `AuroraX`) are recorded
 here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Multi-selection in every list (`Ctrl`/`Shift` click, `Shift+↑/↓`, `Ctrl+A`) with
+  batch **Add to Playlist**, **Star**, **Save for Later** and **Remove** actions
+  via toolbar buttons, the `Delete` / `S` / `A` keys, and a themed right-click
+  `PopupMenu`.
+- Playlist reordering with **Move Up / Down** buttons, `Alt+↑/↓`,
+  `Ctrl+Shift+↑/↓` for moving a selected block, and drag-and-drop rows.
+- **Add** and **Star** buttons in the Radio, TV and YouTube tabs (and other
+  lists) for adding selected entries to the Playlist or Favorites.
+- Native OS **drag-and-drop** of media files, M3U playlists and stream URLs
+  onto the app window, enabled by `python-tkdnd`.
+- **Playlist restore** on startup (`data/playlist.json`), including the last
+  played item and local resume position.
+- **Up Next** queue dialog (`Queue` button / `Q`) with jump, move and remove.
+- **Watch Later** tab backed by the existing `saved_playlists` SQLite table
+  (right-click → *Save for Later*).
+- TV **Now / Next** EPG strip using cached XMLTV guides, with startup pruning of
+  `.epg` cache files (older than 60 days or over 150 MB).
+- Radio Browser **sort selector** (Popular, Most votes, Bitrate, Name A–Z),
+  persisted in settings.
+- **Playback speed** control (`1×` button cycling 0.75×–2×) and optional
+  **audio normalization** (`dynaudnorm`) in Settings.
+- **M3U export/import** for Favorites.
+
+### Changed
+- Keyboard shortcuts dialog is now scrollable with a capped height.
+- Empty or invalid working-playlist snapshots are ignored defensively on startup.
+
 ## [1.1.0] - 2026-12-21
 
 ### Added

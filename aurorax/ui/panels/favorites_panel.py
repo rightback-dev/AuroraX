@@ -1,23 +1,29 @@
 """Saved favourites. Backed by the SQLite favourites table; the star in any list toggles membership."""
 from __future__ import annotations
 
+from tkinter import filedialog
+
 import customtkinter as ctk
 
 from aurorax.services.controller import PlayerController
 from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
+from aurorax.storage.m3u import parse_m3u_file, write_m3u
 from aurorax.ui import dialogs
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
+from aurorax.ui.tasks import TaskRunner
 from aurorax.ui.widgets import tool_button
 
 
 class FavoritesPanel(ctk.CTkFrame):
     def __init__(self, master, controller: PlayerController, history: HistoryStore,
-                 logos: LogoService, icons: dict | None = None) -> None:
+                 logos: LogoService, *, tasks: TaskRunner | None = None,
+                 icons: dict | None = None) -> None:
         super().__init__(master, fg_color="transparent")
         self._c = controller
         self._history = history
+        self._tasks = tasks
         self._icons = icons or get_icons()
 
         self.grid_rowconfigure(1, weight=1)
@@ -27,9 +33,13 @@ class FavoritesPanel(ctk.CTkFrame):
         toolbar.grid(row=0, column=0, sticky="ew", padx=(8, 8), pady=(10, 4))
         self._tool(toolbar, "", "refresh", self.refresh, tooltip="Refresh favourites")
         self._tool(toolbar, "Remove", "remove", self._remove_selected,
-                   tooltip="Remove the selected favourite")
-        self._tool(toolbar, "Clear All", "trash", self._clear_all, kind="danger",
+                   tooltip="Remove selected favourite(s)")
+        self._tool(toolbar, "Clear", "trash", self._clear_all, kind="danger",
                    tooltip="Remove all saved favourites")
+        self._tool(toolbar, "", "import", self._import_m3u,
+                   tooltip="Import favourites from an M3U playlist")
+        self._tool(toolbar, "", "save", self._export_m3u,
+                   tooltip="Export favourites to an M3U playlist")
 
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Star a channel to save it here.",
@@ -54,12 +64,68 @@ class FavoritesPanel(ctk.CTkFrame):
         self._c.play_items(self.list_view.items, start=index)
 
     def _remove_selected(self) -> None:
-        index = self.list_view.selected_index()
-        if index is None:
+        items = self.list_view.selected_items()
+        if not items:
             return
-        item = self.list_view.items[index]
-        self._history.set_favorite(item, False)
+        for item in items:
+            self._history.set_favorite(item, False)
         self.refresh()
+        callback = getattr(self.list_view, "on_favorite_changed", None)
+        if callable(callback):
+            callback()
+
+    def _export_m3u(self) -> None:
+        items = self._history.favorites()
+        if not items:
+            dialogs.show_info(self, "Export Favourites", "There are no favourites to export.")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.winfo_toplevel(), title="Export Favourites as M3U",
+            defaultextension=".m3u", filetypes=[("M3U playlist", "*.m3u *.m3u8")],
+        )
+        if not path:
+            return
+        try:
+            write_m3u(path, items)
+        except OSError as exc:
+            dialogs.show_error(self, "Export Favourites", f"Could not write that file: {exc}")
+            return
+        callback = getattr(self.list_view, "on_favorite_changed", None)
+        if callable(callback):
+            callback()
+        dialogs.show_info(self, "Export Favourites", f"Exported {len(items)} favourites to:\n{path}")
+
+    def _import_m3u(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.winfo_toplevel(), title="Import Favourites from M3U",
+            filetypes=[("M3U playlists", "*.m3u *.m3u8"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        if self._tasks is not None:
+            self._tasks.submit(
+                lambda: parse_m3u_file(path), self._on_m3u_imported, self._on_m3u_failed,
+            )
+        else:
+            try:
+                self._on_m3u_imported(parse_m3u_file(path))
+            except OSError as exc:
+                self._on_m3u_failed(exc)
+
+    def _on_m3u_imported(self, result) -> None:
+        for item in result.items:
+            self._history.set_favorite(item, True)
+        self.refresh()
+        callback = getattr(self.list_view, "on_favorite_changed", None)
+        if callable(callback):
+            callback()
+        dialogs.show_info(
+            self, "Import Favourites",
+            f"Starred {len(result.items)} entries from the playlist.",
+        )
+
+    def _on_m3u_failed(self, exc: Exception) -> None:
+        dialogs.show_error(self, "Import Favourites", f"Could not read that playlist: {exc}")
 
     def _clear_all(self) -> None:
         if not self.list_view.items:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gzip
+import os
 from datetime import datetime, timezone
 
 from aurorax.core.epg import (
@@ -9,6 +10,7 @@ from aurorax.core.epg import (
     current_programme,
     lookup_schedule,
     match_channel_id,
+    next_programme,
     parse_xmltv,
     parse_xmltv_document,
     parse_xmltv_time,
@@ -110,6 +112,30 @@ def test_current_programme_selection_and_channel_id_fallbacks():
     assert lookup_schedule(schedule, "cinemaxhits.us@east") == cinemax
     assert lookup_schedule(schedule, "Missing.us") == ()
     assert lookup_schedule(schedule, "") == ()
+
+
+def test_next_programme_selects_earliest_upcoming():
+    now = 1_795_000_000.0
+    schedule = parse_xmltv(sample_guide(now).encode("utf-8"), now=now)
+    programmes = schedule["CinemaxHits.us@East"]
+    assert current_programme(programmes, now).title == "The Judge"
+    assert next_programme(programmes, now).title == "The Lobster"
+    assert next_programme(programmes, now + 10_000) is None
+
+
+def test_epg_service_lookup_with_next(tmp_path):
+    now = 1_795_000_000.0
+    data = sample_guide(now).encode("utf-8")
+    service = EpgService(
+        tmp_path, clock=lambda: now, fetch_bytes=lambda _url: data,
+    )
+    item = MediaItem.from_uri(
+        "https://tv.example/live", "Cinemax Hits",
+        tvg_id="CinemaxHits.us@East", guide_url="https://guide.example/us.xml.gz",
+    )
+    current, upcoming = service.lookup_with_next(item)
+    assert current.title == "The Judge"
+    assert upcoming.title == "The Lobster"
 
 
 def test_epg_service_caches_and_uses_fresh_programme(tmp_path):
@@ -288,6 +314,45 @@ def test_epg_service_normalizes_stale_guide_url_and_uses_title_fallback(tmp_path
         "https://x/epg_ripper_US2.xml.gz?token=1"
     )
     assert canonical_guide_url("https://x/custom.xml.gz") == "https://x/custom.xml.gz"
+
+
+def test_epg_cache_prune_removes_old_files_and_keeps_fresh(tmp_path):
+    now = 1_795_000_000.0
+    old = tmp_path / "old.epg"
+    fresh = tmp_path / "fresh.epg"
+    other = tmp_path / "readme.txt"
+    old.write_bytes(b"x" * 1000)
+    fresh.write_bytes(b"y" * 500)
+    other.write_bytes(b"z" * 200)
+    os.utime(old, (now - 100 * 86_400, now - 100 * 86_400))
+    os.utime(fresh, (now - 60, now - 60))
+
+    service = EpgService(tmp_path, clock=lambda: now)
+    removed, freed = service.prune_cache()
+    assert removed == 1
+    assert freed == 1000
+    assert not old.exists()
+    assert fresh.exists()
+    assert other.exists()
+
+
+def test_epg_cache_prune_respects_size_limit_and_grace(tmp_path):
+    now = 1_795_000_000.0
+    newest, middle, oldest = (
+        tmp_path / "new.epg", tmp_path / "mid.epg", tmp_path / "old.epg",
+    )
+    for path, size in ((newest, 300), (middle, 400), (oldest, 500)):
+        path.write_bytes(b"x" * size)
+    os.utime(oldest, (now - 10 * 86_400, now - 10 * 86_400))
+    os.utime(middle, (now - 5 * 86_400, now - 5 * 86_400))
+    os.utime(newest, (now - 30, now - 30))  # inside grace period
+
+    service = EpgService(tmp_path, clock=lambda: now)
+    removed, freed = service.prune_cache(max_age_days=365, max_bytes=500)
+    assert (removed, freed) == (2, 900)
+    assert not oldest.exists()
+    assert not middle.exists()
+    assert newest.exists()  # inside the grace period
 
 
 def test_epg_service_ttl_refresh_and_stale_fallback(tmp_path):

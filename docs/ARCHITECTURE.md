@@ -6,10 +6,10 @@ aurorax/
   resources/playlists/  bundled freetv.m3u8 + provenance README (package data)
   core/                 pure data + logic, no tkinter, no mpv, no I/O
     models.py            MediaItem, MediaKind, RepeatMode, PlaybackStatus
-    play_queue.py         PlayQueue: order/shuffle/repeat, unit-tested directly
+    play_queue.py         PlayQueue: order/shuffle/repeat + move_item(), unit-tested directly
     formatting.py          format_time(), natural_key() for "track2" < "track10"
     metadata.py            ICY/stream title + embedded ID3 songInfo extraction (pure)
-    epg.py                 XMLTV scanner, canonical channel matching, current programme (pure)
+    epg.py                 XMLTV scanner, canonical channel matching, current/next programme (pure)
   engine/
     base.py               MediaEngine protocol + EngineEvent (LOADED/ENDED/ERROR)
     mpv_engine.py          the only file that imports python-mpv
@@ -18,6 +18,7 @@ aurorax/
     m3u.py                   M3U/M3U8 parser + writer (keeps tvg-id/logo/group + guide_url)
     settings.py              JSON settings, validated field-by-field
     history.py               SQLite: recently played + favourites + saved playlists (schema v3)
+    playlist_state.py        JSON snapshot of the working playlist + resume point
   services/
     controller.py         PlayerController: the only class that drives engine+queue
                            (also owns the sleep timer and async now-playing lookup;
@@ -34,14 +35,15 @@ aurorax/
     main_window.py        header, three-column workspace, compact transport bar
     sidebar.py            grouped NavigationSidebar + LibrarySidebar content card
     controls.py, video_view.py, dialogs.py, icons.py, widgets.py,
-    filter_bar.py, now_playing.py
+    filter_bar.py, now_playing.py, popup_menu.py, queue_dialog.py
     theme.py             dark/light palettes, accent foreground tokens, live
                          re-theming, ttk style
     tasks.py (background threads -> Tk main thread)
-    media_list.py          Canvas-based flat list: logos, star toggles, virtualised rows
+    media_list.py          Canvas-based flat list: logos, stars, multi-selection,
+                           drag reordering, batch shortcuts and context menu
     panels/  playlist_panel.py  folder_panel.py  recent_panel.py
-             favorites_panel.py  radio_panel.py  tv_panel.py
-             youtube_panel.py
+             favorites_panel.py  watch_later_panel.py  radio_panel.py
+             tv_panel.py  youtube_panel.py
 ```
 
 ## Data flow
@@ -99,7 +101,7 @@ three-column body and a compact `ControlBar(show_now=False)` transport bar. The
 columns are `NavigationSidebar` on the left, `VideoView` in the middle and a
 `LibrarySidebar` content card on the right; panels live only inside that card.
 `sidebar.SECTIONS` defines the order and grouping (Library, then Live & Online)
-and also drives the `Alt+1…7` shortcuts. Below a 1060 px window width the
+and also drives the `Alt+1…8` shortcuts. Below a 1060 px window width the
 navigation collapses to a 64 px icon rail (`_sync_nav_width`). The fullscreen
 overlay reuses `ControlBar(show_now=True)` on top of the video, keeping the
 now-playing row and favourite toggle.
@@ -161,6 +163,28 @@ refreshed after a live theme switch.
 
 For the plain-language explanation of these changes (and the YouTube quality
 and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md).
+
+## Selection, persistence and drag-and-drop
+
+- `ui/media_list.py` owns multi-selection (`_selected_set`): Ctrl/Shift click and
+  Shift+Up/Down extend it, `Ctrl+A` selects all visible rows, and
+  `App._wire_list_view()` attaches the batch callbacks (Add to Playlist, Star,
+  Save for Later, Remove) used by `PopupMenu` and the `Delete` / `S` / `A` keys.
+  Playlist dragging and `Alt+↑/↓` / `Ctrl+Shift+↑/↓` call the pure
+  `core/play_queue.move_item()` helper via `PlaylistPanel._reorder()`.
+- Settings validate/clamp field-by-field; a corrupt file is moved to
+  `settings.json.bak` and a corrupt history DB becomes `history.db.corrupt`.
+  The working playlist, last played item and local resume point go to
+  `data/playlist.json` (`storage/playlist_state.py`) on close and are restored on
+  startup; `PlayerController.set_resume()` seeks when that item is next played.
+- OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
+  extension into the existing CustomTkinter root, then `_register_drop_target()`
+  registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`
+  to `App._on_drop()`.
+- Cached EPG guides (`data/epg/*.epg`) are pruned on startup by
+  `EpgService.prune_cache()` (older than 60 days or over 150 MB, with a 5-minute
+  grace period), mirroring the logo cache policy; stale guides stay usable as an
+  offline fallback within that window.
 
 ## Extending
 

@@ -65,6 +65,8 @@ class PlayerController:
         self._now_expires_at = 0.0
         self._shutdown = False
         self._pending_resume: float | None = None
+        self._resume_uri: str | None = None
+        self._resume_at: float = 0.0
         self._listeners: list[Callable[[], None]] = []
         self._status = PlaybackStatus.STOPPED
         self._audio_only = False
@@ -129,6 +131,10 @@ class PlayerController:
         return None if self._status is PlaybackStatus.STOPPED else self._engine.duration
 
     @property
+    def speed(self) -> float:
+        return self._settings.playback_speed
+
+    @property
     def volume(self) -> int:
         return self._settings.volume
 
@@ -144,10 +150,35 @@ class PlayerController:
         return max(0, math.ceil(self._sleep_deadline - time.monotonic()))
 
     # --------------------------------------------------------------- commands
+    def set_resume(self, uri: str, position: float) -> None:
+        """Seek to ``position`` the next time ``uri`` is started."""
+        self._resume_uri = uri or None
+        self._resume_at = max(0.0, float(position or 0.0))
+
     def play_items(self, items: Sequence[MediaItem], start: int = 0) -> None:
         if not items:
             return
         self.queue.load(items, start)
+        self._error_streak = 0
+        self._pending_resume = None
+        self._start(self.queue.current)
+
+    def move_queue_item(self, from_index: int, to_index: int) -> None:
+        self.queue.move(from_index, to_index)
+        self._notify()
+
+    def remove_queue_item(self, index: int) -> None:
+        removed_current = self.queue.current_index == index
+        self.queue.remove_at(index)
+        if removed_current:
+            self.stop()
+        else:
+            self._notify()
+
+    def play_queue_item(self, index: int) -> None:
+        if not (0 <= index < len(self.queue)):
+            return
+        self.queue.load(self.queue.items, start=index)
         self._error_streak = 0
         self._pending_resume = None
         self._start(self.queue.current)
@@ -247,6 +278,22 @@ class PlayerController:
 
     def cancel_sleep_timer(self) -> None:
         self.set_sleep_timer(0)
+
+    def set_speed(self, speed: float) -> None:
+        speed = max(0.5, min(2.0, float(speed)))
+        self._settings.playback_speed = speed
+        setter = getattr(self._engine, "set_speed", None)
+        if callable(setter):
+            setter(speed)
+        self._notify()
+
+    def set_audio_normalize(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        self._settings.audio_normalize = enabled
+        setter = getattr(self._engine, "set_audio_normalize", None)
+        if callable(setter):
+            setter(enabled)
+        self._notify()
 
     def set_hardware_decoding(self, enabled: bool) -> None:
         """Toggle VAAPI hardware decoding in the engine (persisted in settings)."""
@@ -469,6 +516,9 @@ class PlayerController:
         self._error = None
         self._stream_title = ""
         self._reset_now_playing()
+        if self._resume_uri == item.uri:
+            self._pending_resume = self._resume_at if self._resume_at > 1.0 else None
+            self._resume_uri = None
         self._audio_only = item.kind is MediaKind.AUDIO
         resolved = self._prefetch.get(item.uri) if self._can_prefetch(item) else None
         if resolved is not None:

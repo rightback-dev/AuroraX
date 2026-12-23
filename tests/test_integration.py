@@ -85,6 +85,42 @@ def test_app_starts_and_closes(tmp_path, monkeypatch, caplog):
         gc.unfreeze()
 
 
+def test_tkdnd_drop_target_registered(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        assert app._dnd_available is True
+        assert app.bind("<<Drop:DND_Files>>")
+        assert app.bind("<<Drop:DND_Text>>")
+        assert app.bind("<<DragEnter>>")
+        assert app.bind("<<DropLeave>>")
+        args = (
+            "copy", "copy", 1, "DND_Files", "DND_Files", "", "",
+            "{/tmp/a.mp3} {/tmp/b.mp4}", "Drop", "DND_Files", "",
+            "DND_Files", "Drop:DND_Files", "DND_Files", "DND_Files",
+            app._w, 100, 100,
+        )
+        event, = app._substitute_dnd(*args)
+        app._on_drop(event)
+        assert [item.title for item in app.playlist_panel.list_view.items] == ["a", "b"]
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_panels_restore_youtube_query_and_remove_one_recent(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")
@@ -125,6 +161,383 @@ def test_panels_restore_youtube_query_and_remove_one_recent(tmp_path, monkeypatc
         assert [item.title for item in app.history.recent()] == ["A"]
     finally:
         app._on_close()
+        gc.unfreeze()
+
+
+def test_add_from_catalogue_tabs_and_reorder_playlist(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from types import SimpleNamespace
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        playlist = app.playlist_panel
+        radio_item = MediaItem.from_uri("https://radio.example/live", "Radio One", kind=MediaKind.AUDIO)
+        tv_item = MediaItem.from_uri("https://tv.example/live", "TV One", kind=MediaKind.VIDEO)
+        yt_items = [
+            MediaItem.from_uri("https://youtu.be/one", "YT One", kind=MediaKind.VIDEO),
+            MediaItem.from_uri("https://youtu.be/two", "YT Two", kind=MediaKind.VIDEO),
+        ]
+
+        radio = app._ensure_panel("Radio")
+        radio._search_seq += 1  # ignore any in-flight directory lookup
+        radio.list_view.set_items([radio_item])
+        radio.list_view.reveal_index(0)
+        radio._add_selected()
+        assert [i.title for i in playlist.list_view.items] == ["Radio One"]
+        assert "Added to Playlist: Radio One" in radio.status_label.cget("text")
+
+        tv = app._ensure_panel("TV")
+        tv._search_seq += 1  # ignore the background playlist load
+        tv.list_view.set_items([tv_item])
+        tv.list_view.reveal_index(0)
+        tv._add_selected()
+        assert [i.title for i in playlist.list_view.items] == ["Radio One", "TV One"]
+
+        youtube = app._ensure_panel("YouTube")
+        youtube._search_seq += 1
+        youtube.list_view.set_items(yt_items)
+        youtube.list_view.reveal_index(1)
+        youtube._add_selected()
+        assert [i.title for i in playlist.list_view.items] == [
+            "Radio One", "TV One", "YT Two",
+        ]
+        youtube._add_all()
+        assert [i.title for i in playlist.list_view.items] == [
+            "Radio One", "TV One", "YT Two", "YT One", "YT Two",
+        ]
+
+        # Move buttons / Alt+Up reorder the working playlist.
+        lv = playlist.list_view
+        lv.set_items([MediaItem.from_uri(f"/music/{n}.mp3", n) for n in "ABCD"])
+        lv.reveal_index(0)
+        playlist._move_selected(1)
+        assert [i.title for i in lv.items] == ["B", "A", "C", "D"]
+        assert lv.selected_index() == 1
+        lv._reorder_selected(-1)
+        assert [i.title for i in lv.items] == ["A", "B", "C", "D"]
+        assert lv.selected_index() == 0
+        assert "Moved" in playlist.status_label.cget("text")
+
+        # Dragging row A below C moves it to position 3.
+        lv.reveal_index(0)
+        lv._on_drag_press(SimpleNamespace(x=120, y=22))
+        lv._on_drag_motion(SimpleNamespace(x=120, y=120))
+        assert lv._drag_active is True
+        assert lv._drag_droprow == 3
+        lv._on_drag_release(SimpleNamespace(x=120, y=120))
+        assert [i.title for i in lv.items] == ["B", "C", "A", "D"]
+        assert lv._drag_active is False
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_multi_select_add_star_and_delete(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from types import SimpleNamespace
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        playlist = app.playlist_panel
+        radio_items = [
+            MediaItem.from_uri(f"https://radio.example/{i}", f"Radio {i}", kind=MediaKind.AUDIO)
+            for i in (1, 2, 3)
+        ]
+
+        # Ctrl+click / Shift+click build a multi-selection in the shared list.
+        radio = app._ensure_panel("Radio")
+        radio._search_seq += 1
+        lv = radio.list_view
+        lv.set_items(radio_items)
+        lv.reveal_index(0)
+        lv._on_click(SimpleNamespace(x=120, y=54, state=0x0004))  # Ctrl+click row 1
+        assert lv.selected_items() == (radio_items[0], radio_items[1])
+        lv._on_click(SimpleNamespace(x=120, y=98, state=0x0001))  # Shift+click row 2
+        assert lv.selected_items() == tuple(radio_items[1:])
+        lv._on_click(SimpleNamespace(x=120, y=98, state=0x0004))  # Ctrl+click toggles off
+        assert lv.selected_items() == (radio_items[1],)
+        lv._select_all()  # Ctrl+A
+        assert lv.selected_items() == tuple(radio_items)
+
+        radio._add_selected()
+        assert [i.title for i in playlist.list_view.items] == ["Radio 1", "Radio 2", "Radio 3"]
+        assert "Added 3 items to Playlist." in radio.status_label.cget("text")
+        radio._star_selected()
+        assert set(app.history.favorite_uris()) >= {i.uri for i in radio_items}
+        assert "Starred 3 items." in radio.status_label.cget("text")
+
+        # Multi-add from TV and YouTube tabs.
+        tv = app._ensure_panel("TV")
+        tv._search_seq += 1
+        tv_items = [
+            MediaItem.from_uri(f"https://tv.example/{i}", f"TV {i}", kind=MediaKind.VIDEO)
+            for i in (1, 2, 3)
+        ]
+        tv.list_view.set_items(tv_items)
+        tv.list_view.set_selected_indices([0, 2])
+        tv._add_selected()
+        assert [i.title for i in playlist.list_view.items][-2:] == ["TV 1", "TV 3"]
+        tv._star_selected()
+        assert tv_items[0].uri in app.history.favorite_uris()
+        assert tv_items[1].uri not in app.history.favorite_uris()
+
+        youtube = app._ensure_panel("YouTube")
+        youtube._search_seq += 1
+        yt_items = [
+            MediaItem.from_uri(f"https://youtu.be/{i}", f"YT {i}", kind=MediaKind.VIDEO)
+            for i in (1, 2, 3)
+        ]
+        youtube.list_view.set_items(yt_items)
+        youtube.list_view.set_selected_indices([1, 2])
+        youtube._add_selected()
+        assert [i.title for i in playlist.list_view.items][-2:] == ["YT 2", "YT 3"]
+        youtube._star_selected()
+        assert yt_items[1].uri in app.history.favorite_uris()
+
+        # Multi-delete in the Playlist, Recent and Favorites tabs.
+        pl_items = list(playlist.list_view.items)
+        playlist.list_view.set_selected_indices([0, 2])
+        playlist._remove_selected()
+        assert [i.title for i in playlist.list_view.items] == [
+            item.title for index, item in enumerate(pl_items) if index not in (0, 2)
+        ]
+
+        for index, item in enumerate(radio_items):
+            app.history.record_play(item, now=10.0 + index)
+        recent = app._ensure_panel("Recent")
+        recent.refresh()
+        recent_uris = [item.uri for item in recent.list_view.items]
+        recent.list_view.set_selected_indices([0, 1])
+        recent._remove_selected()
+        assert [item.uri for item in recent.list_view.items] == recent_uris[2:]
+
+        favorites = app._ensure_panel("Favorites")
+        favorites.refresh()
+        starred = [item for item in favorites.list_view.items if item.uri in app.history.favorite_uris()]
+        fav_indices = [
+            index for index, item in enumerate(favorites.list_view.items)
+            if item.uri in {radio_items[0].uri, radio_items[1].uri}
+        ]
+        favorites.list_view.set_selected_indices(fav_indices)
+        favorites._remove_selected()
+        remaining = set(app.history.favorite_uris())
+        assert radio_items[0].uri not in remaining
+        assert radio_items[1].uri not in remaining
+        assert radio_items[2].uri in remaining
+        assert len(starred) >= 4
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_batch_shortcuts_context_menu_drop_queue_and_watch_later(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from types import SimpleNamespace
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        app.settings.confirm_exit = False  # no modal dialog on close during the test
+        items = [
+            MediaItem.from_uri(f"https://example.com/{n}", n, kind=MediaKind.AUDIO)
+            for n in "ABCD"
+        ]
+        lv = app.playlist_panel.list_view
+        lv.set_items(items)
+        lv.set_selected_indices([0, 1])
+        lv._on_star_key()
+        assert {item.title for item in app.history.favorites()} == {"A", "B"}
+        radio = app._ensure_panel("Radio")
+        radio._search_seq += 1
+        radio.list_view.set_items(items)
+        radio.list_view.set_selected_indices([0, 1])
+        radio.list_view._on_add_key()
+        assert len(app.playlist_panel.list_view.items) == 6
+        lv.set_items(items)
+        lv.set_selected_indices([0, 1])
+        lv._reorder_selected_block(1)
+        assert [item.title for item in lv.items] == ["C", "A", "B", "D"]
+        lv.set_selected_indices([0, 1])
+        lv._on_delete_key()
+        assert [item.title for item in lv.items] == ["B", "D"]
+
+        # Right-click menu offers batch actions and invokes them.
+        lv.set_items(items)
+        lv.set_selected_indices([0, 1])
+        import customtkinter as ctk
+
+        from aurorax.ui.popup_menu import PopupMenu
+
+        captured = []
+        monkeypatch.setattr(PopupMenu, "show_at", lambda menu, _x, _y: captured.append(menu))
+        lv._on_right_click(SimpleNamespace(x=120, y=22, x_root=10, y_root=10))
+        menu = captured[-1]
+
+        def buttons_in(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ctk.CTkButton):
+                    yield child
+                yield from buttons_in(child)
+
+        buttons = list(buttons_in(menu))
+        labels = [button.cget("text") for button in buttons]
+        assert "Add 2 to Playlist" in labels
+        assert "Star 2 items" in labels
+        assert "Save for Later" in labels
+        assert "Remove 2 items" in labels
+        assert "Play" not in labels
+        next(b for b in buttons if b.cget("text") == "Save for Later").invoke()
+        assert {i.uri for i in app.history.saved_playlists()} == {items[0].uri, items[1].uri}
+
+        # Watch Later tab shows saved links and can remove selected ones.
+        watch_later = app._ensure_panel("Watch Later")
+        watch_later.refresh()
+        assert {i.title for i in watch_later.list_view.items} == {"A", "B"}
+        watch_later.list_view.reveal_index(0)
+        watch_later._remove_selected()
+        assert [i.title for i in watch_later.list_view.items] == ["A"]
+
+        # Dropping files / stream URLs appends to the playlist.
+        before = len(app.playlist_panel.list_view.items)
+        app._on_drop(SimpleNamespace(data="{/music/song.mp3} https://radio.example/live"))
+        assert len(app.playlist_panel.list_view.items) == before + 2
+        assert app.tabs.get() == "Playlist"
+
+        # Up Next queue view: jump, move, remove.
+        app.controller.play_items(items, start=0)
+        app._open_queue()
+        dialog = app._queue_dialog
+        dialog.update_idletasks()
+        assert [i.title for i in dialog.list_view.items] == [i.title for i in items]
+        dialog.list_view.reveal_index(0)
+        dialog._move_selected(1)
+        assert [i.title for i in app.controller.queue.items] == ["B", "A", "C", "D"]
+        dialog.list_view.reveal_index(0)
+        dialog._remove_selected()
+        assert [i.title for i in app.controller.queue.items] == ["A", "C", "D"]
+        dialog._play_selected(1)
+        assert app.controller.current.title == "C"
+        dialog.destroy()
+
+        # Radio sort, speed and normalization controls.
+        radio = app._ensure_panel("Radio")
+        radio._search_seq += 1
+        radio._on_sort_change("Bitrate")
+        assert app.settings.radio_sort == "bitrate"
+        app.control_bar._cycle_speed()
+        assert app.settings.playback_speed == 1.25
+        app.controller.set_audio_normalize(True)
+        assert app.settings.audio_normalize is True
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_playlist_restores_on_restart_and_favorites_m3u_roundtrip(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from tkinter import filedialog
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        items = [
+            MediaItem.from_uri(f"https://example.com/{n}", n, kind=MediaKind.AUDIO)
+            for n in "XYZ"
+        ]
+        app.playlist_panel.list_view.set_items(items)
+        app.controller.queue.load(items, start=1)
+        for item in items:
+            app.history.set_favorite(item, True)
+        export_path = tmp_path / "favourites.m3u"
+        from aurorax.ui import dialogs
+        monkeypatch.setattr(dialogs, "show_info", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            filedialog, "asksaveasfilename", lambda **_kw: str(export_path),
+        )
+        favorites = app._ensure_panel("Favorites")
+        favorites._export_m3u()
+        assert export_path.is_file()
+        app.history.clear_favorites()
+        monkeypatch.setattr(
+            filedialog, "askopenfilename", lambda **_kw: str(export_path),
+        )
+        import time
+        favorites._import_m3u()
+        for _ in range(30):
+            time.sleep(0.02)
+            app.tasks._poll()
+            if app.history.favorites():
+                break
+        assert {i.title for i in app.history.favorites()} == {"X", "Y", "Z"}
+        app._save_playlist_state()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+    # A fresh app instance in the same AURORAX_HOME restores the playlist.
+    app2 = App(headless=True)
+    try:
+        assert [i.title for i in app2.playlist_panel.list_view.items] == ["X", "Y", "Z"]
+        assert app2.controller.current.title == "Y"
+    finally:
+        app2._on_close()
         gc.unfreeze()
 
 

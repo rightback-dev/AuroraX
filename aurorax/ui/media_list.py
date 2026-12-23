@@ -17,6 +17,7 @@ from aurorax.core.models import MediaItem
 from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
 from aurorax.ui import theme
+from aurorax.ui.popup_menu import PopupMenu
 from aurorax.ui.widgets import Tooltip, styled_entry
 
 log = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class MediaListView(ctk.CTkFrame):
         on_favorite_changed: Callable[[], None] | None = None,
         favorite_source: Callable[[], set[str]] | None = None,
         on_toggle_favorite: Callable[[MediaItem, bool], None] | None = None,
+        on_reorder: Callable[[int, int], None] | None = None,
         group_min_x: int = _MIN_GROUP_X,
         group_fraction: float = _GROUP_FRACTION,
         group_header: str = "GROUP / PATH",
@@ -55,7 +57,16 @@ class MediaListView(ctk.CTkFrame):
         self._logos = logos
         self._favorite_source = favorite_source
         self._on_toggle_favorite = on_toggle_favorite
+        self._on_reorder = on_reorder
+        self._drag_origin: tuple[int, int, int] | None = None  # (item index, start x, start y)
+        self._drag_droprow: int | None = None
+        self._drag_active = False
         self.on_favorite_changed = on_favorite_changed
+        # Optional batch actions supplied by App (context menu + keyboard).
+        self.on_add_to_playlist: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_add_to_favorites: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_delete: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_save_later: Callable[[tuple[MediaItem, ...]], None] | None = None
         self._group_min_x = int(group_min_x)
         self._group_fraction = float(group_fraction)
         self._show_header_count = bool(show_header_count)
@@ -67,7 +78,8 @@ class MediaListView(ctk.CTkFrame):
         self._row_of: dict[int, int] = {}  # item index -> visible row
         self._favorites: set[str] = set()
         self._current: int | None = None
-        self._selected: int | None = None
+        self._selected: int | None = None  # primary selection (anchor for Shift ranges)
+        self._selected_set: set[int] = set()
         self._hover: int | None = None
         self._empty_text = empty_text
         self._scrollregion: tuple[int, int, int, int] | None = None
@@ -132,19 +144,39 @@ class MediaListView(ctk.CTkFrame):
         self.canvas.bind("<Button-1>", self._on_click)
         self.canvas.bind("<Double-Button-1>", self._on_double_click)
         self.canvas.bind("<Return>", lambda _e: self._activate_selected())
-        self.canvas.bind("<Up>", lambda _e: self._move_selection(-1))
-        self.canvas.bind("<Down>", lambda _e: self._move_selection(1))
+        self.canvas.bind("<Up>", lambda e: self._move_selection(-1, extend=bool(int(e.state) & 0x0001)))
+        self.canvas.bind("<Down>", lambda e: self._move_selection(1, extend=bool(int(e.state) & 0x0001)))
+        self.canvas.bind("<Control-a>", self._select_all)
+        self.canvas.bind("<Delete>", self._on_delete_key)
+        self.canvas.bind("<s>", self._on_star_key)
+        self.canvas.bind("<S>", self._on_star_key)
+        self.canvas.bind("<a>", self._on_add_key)
+        self.canvas.bind("<A>", self._on_add_key)
+        self.canvas.bind("<Button-3>", self._on_right_click)
         self.canvas.bind("<Motion>", self._on_motion)
-        self.canvas.bind("<Leave>", lambda _e: self._set_hover(None))
+        self.canvas.bind("<Leave>", self._on_leave)
         self.canvas.bind("<MouseWheel>", self._wheel)
         self.canvas.bind("<Button-4>", lambda _e: self.canvas.yview_scroll(-3, "units"))
         self.canvas.bind("<Button-5>", lambda _e: self.canvas.yview_scroll(3, "units"))
+        if self._on_reorder is not None:
+            self.canvas.bind("<ButtonPress-1>", self._on_drag_press, add="+")
+            self.canvas.bind("<B1-Motion>", self._on_drag_motion, add="+")
+            self.canvas.bind("<ButtonRelease-1>", self._on_drag_release, add="+")
+            self.canvas.bind("<Escape>", self._cancel_drag, add="+")
+            self.canvas.bind("<Alt-Up>", lambda _e: self._reorder_selected(-1))
+            self.canvas.bind("<Alt-Down>", lambda _e: self._reorder_selected(1))
+            self.canvas.bind("<Control-Shift-Up>", lambda _e: self._reorder_selected_block(-1))
+            self.canvas.bind("<Control-Shift-Down>", lambda _e: self._reorder_selected_block(1))
         self.bind("<Destroy>", self._on_destroy, add="+")
 
     # ------------------------------------------------------------------ data
     def set_items(self, items: Sequence[MediaItem]) -> None:
         current = self._items[self._current] if self._current is not None and 0 <= self._current < len(self._items) else None
         selected = self._items[self._selected] if self._selected is not None and 0 <= self._selected < len(self._items) else None
+        selected_uris = {
+            self._items[index].uri for index in self._selected_set
+            if 0 <= index < len(self._items)
+        }
         self._items = list(items)
         self._items_tuple = tuple(self._items)
         self._index_by_uri = {}
@@ -155,7 +187,14 @@ class MediaListView(ctk.CTkFrame):
         self._search_blob = None
         self._load_favorites()
         self._current = self._index_by_uri.get(current.uri) if current is not None else None
-        self._selected = self._index_by_uri.get(selected.uri) if selected is not None else None
+        self._selected_set = {
+            self._index_by_uri[uri] for uri in selected_uris if uri in self._index_by_uri
+        }
+        primary = self._index_by_uri.get(selected.uri) if selected is not None else None
+        self._selected = (
+            primary if primary in self._selected_set
+            else (min(self._selected_set) if self._selected_set else None)
+        )
         self._rebuild_rows()
 
     def refresh_favorites(self) -> None:
@@ -190,6 +229,26 @@ class MediaListView(ctk.CTkFrame):
 
     def selected_index(self) -> int | None:
         return self._selected
+
+    def selected_indices(self) -> list[int]:
+        """Selected item indices in visible row order (empty when none)."""
+        return [index for index in self._visible if index in self._selected_set]
+
+    def selected_items(self) -> tuple[MediaItem, ...]:
+        """Selected MediaItems in visible row order."""
+        return tuple(self._items[index] for index in self.selected_indices())
+
+    def set_selected_indices(self, indices) -> None:
+        """Replace the selection with ``indices`` (used by Ctrl+A / multi-add)."""
+        self._selected_set = {
+            index for index in indices if 0 <= index < len(self._items)
+        }
+        self._selected = min(self._selected_set) if self._selected_set else None
+        self._request_paint()
+
+    def _select_all(self, _event=None):
+        self.set_selected_indices(range(len(self._visible)))
+        return "break"
 
     @property
     def items(self) -> tuple[MediaItem, ...]:
@@ -252,8 +311,9 @@ class MediaListView(ctk.CTkFrame):
         else:
             self._visible = list(range(len(self._items)))
         self._row_of = {index: row for row, index in enumerate(self._visible)}
-        if self._selected is not None and self._selected not in self._row_of:
-            self._selected = None
+        self._selected_set &= self._row_of.keys()
+        if self._selected not in self._selected_set:
+            self._selected = min(self._selected_set) if self._selected_set else None
         self._update_count_label(tokens=bool(tokens))
         self._request_paint()
 
@@ -424,6 +484,12 @@ class MediaListView(ctk.CTkFrame):
                     group_x, y + _ROW_H / 2, text=group, anchor="w",
                     fill=theme.TEXT_MUTED, font=group_font,
                 )
+        if self._drag_active and self._drag_droprow is not None:
+            dy = self._drag_droprow * _ROW_H
+            canvas.create_rectangle(
+                6, dy - 1, width - 6, dy + 1, fill=theme.ACCENT, outline="",
+                tags=("drop-indicator",),
+            )
 
     def _set_scrollregion(self, region: tuple[int, int, int, int]) -> None:
         # configure() fires yscrollcommand; only touch it when it really changed,
@@ -435,7 +501,7 @@ class MediaListView(ctk.CTkFrame):
     def _row_colour(self, row: int, index: int) -> str:
         if index == self._current:
             return theme.ACCENT_SOFT
-        if index == self._selected:
+        if index in self._selected_set:
             return theme.SURFACE_3
         if row == self._hover:
             return theme.SURFACE_2
@@ -454,7 +520,25 @@ class MediaListView(ctk.CTkFrame):
         if event.x <= _STAR_X + 12:
             self._toggle_favourite(index)
             return
-        self._selected = index
+        state = int(getattr(event, "state", 0) or 0)
+        ctrl = bool(state & 0x0004)
+        shift = bool(state & 0x0001)
+        if ctrl:
+            if index in self._selected_set:
+                self._selected_set.discard(index)
+            else:
+                self._selected_set.add(index)
+            self._selected = index if index in self._selected_set else (
+                min(self._selected_set) if self._selected_set else None
+            )
+        elif shift and self._selected is not None and self._selected in self._row_of:
+            anchor = self._row_of[self._selected]
+            lo, hi = sorted((anchor, row))
+            self._selected_set = set(self._visible[lo:hi + 1])
+            self._selected = index
+        else:
+            self._selected_set = {index}
+            self._selected = index
         self.canvas.focus_set()
         self._request_paint()
 
@@ -462,6 +546,7 @@ class MediaListView(ctk.CTkFrame):
         """Select an item and scroll it into view (e.g. first video of a new playlist)."""
         if not (0 <= index < len(self._items)):
             return
+        self._selected_set = {index}
         self._selected = index
         row = self._row_of.get(index)
         if row is not None:
@@ -476,22 +561,195 @@ class MediaListView(ctk.CTkFrame):
             return  # starring must not start playback on the second click
         row = self._row_at(event.y)
         if row is not None:
+            self._selected_set = {self._visible[row]}
             self._selected = self._visible[row]
             self._request_paint()
             self._activate_selected()
 
     def _on_motion(self, event) -> None:
+        if self._drag_active:
+            return
         row = self._row_at(event.y)
         if row != self._hover:
             self._set_hover(row)
-            self.canvas.configure(cursor="hand2" if event.x <= _STAR_X + 12 else "")
+            self.canvas.configure(
+                cursor="fleur" if self._on_reorder is not None else (
+                    "hand2" if event.x <= _STAR_X + 12 else ""
+                )
+            )
+
+    def _on_drag_press(self, event) -> None:
+        if (
+            self._on_reorder is None
+            or event.x <= _STAR_X + 12
+            or int(getattr(event, "state", 0) or 0) & 0x0005  # Shift / Ctrl
+        ):
+            return
+        row = self._row_at(event.y)
+        self._drag_origin = (self._visible[row], event.x, event.y) if row is not None else None
+        self._drag_droprow = None
+        self._drag_active = False
+
+    def _drop_row_at(self, y: int) -> int:
+        """Boundary index (0..len(visible)) where the dragged row would land."""
+        rows = len(self._visible)
+        if rows == 0:
+            return 0
+        cy = self.canvas.canvasy(y)
+        row = int(cy // _ROW_H)
+        if row < 0:
+            return 0
+        if row >= rows:
+            return rows
+        return row + (1 if cy - row * _ROW_H > _ROW_H / 2 else 0)
+
+    def _to_index_for_drop(self, from_index: int, drop_row: int) -> int:
+        """Translate a visible boundary into the post-removal target index."""
+        visible = self._visible
+        if drop_row < len(visible):
+            target_abs = visible[drop_row]
+        elif visible:
+            target_abs = visible[-1] + 1
+        else:
+            target_abs = len(self._items)
+        return target_abs - 1 if from_index < target_abs else target_abs
+
+    def _on_drag_motion(self, event) -> None:
+        origin = self._drag_origin
+        if self._on_reorder is None or origin is None:
+            return
+        from_index, start_x, start_y = origin
+        if not self._drag_active:
+            if abs(event.y - start_y) <= 5 and abs(event.x - start_x) <= 5:
+                return
+            self._drag_active = True
+            self.canvas.configure(cursor="fleur")
+        height = self.canvas.winfo_height()
+        if event.y < 14:
+            self.canvas.yview_scroll(-1, "units")
+        elif event.y > height - 14:
+            self.canvas.yview_scroll(1, "units")
+        drop_row = self._drop_row_at(event.y)
+        if drop_row != self._drag_droprow:
+            self._drag_droprow = drop_row
+            self._request_paint()
+
+    def _on_drag_release(self, event) -> None:
+        origin = self._drag_origin
+        if self._on_reorder is not None and self._drag_active and origin is not None:
+            to_index = self._to_index_for_drop(origin[0], self._drop_row_at(event.y))
+            self._cancel_drag()
+            if to_index != origin[0]:
+                self._on_reorder(origin[0], to_index)
+            return
+        self._cancel_drag()
+
+    def _on_leave(self, _event=None) -> None:
+        if self._drag_active:
+            self._cancel_drag()
+        self._set_hover(None)
+
+    def _cancel_drag(self, _event=None) -> None:
+        active = self._drag_active
+        self._drag_origin = None
+        self._drag_droprow = None
+        self._drag_active = False
+        if active:
+            try:
+                self.canvas.configure(cursor="")
+            except tk.TclError:
+                pass
+            self._request_paint()
+
+    def _reorder_selected(self, step: int) -> None:
+        """Keyboard reorder of the selected row (Alt+Up / Alt+Down)."""
+        if self._on_reorder is None or self._selected is None or not self._visible:
+            return
+        row = self._row_of.get(self._selected)
+        if row is None:
+            return
+        target_row = min(len(self._visible) - 1, max(0, row + step))
+        to_index = self._visible[target_row]
+        if to_index != self._selected:
+            self._on_reorder(self._selected, to_index)
+
+    def _reorder_selected_block(self, step: int) -> None:
+        """Move all selected rows one position down (+1) or up (-1) as a block."""
+        if self._on_reorder is None:
+            return
+        uris = [item.uri for item in self.selected_items()]
+        if not uris:
+            return
+        order = list(reversed(uris)) if step > 0 else uris
+        for uri in order:
+            current = next(
+                (index for index, item in enumerate(self._items) if item.uri == uri), None
+            )
+            if current is None:
+                continue
+            target = current + step
+            if 0 <= target < len(self._items):
+                self._on_reorder(current, target)
+
+    def _on_delete_key(self, _event=None):
+        items = self.selected_items()
+        if items and callable(self.on_delete):
+            self.on_delete(items)
+        return "break"
+
+    def _on_star_key(self, _event=None):
+        items = self.selected_items()
+        if items and callable(self.on_add_to_favorites):
+            self.on_add_to_favorites(items)
+        return "break"
+
+    def _on_add_key(self, _event=None):
+        items = self.selected_items()
+        if items and callable(self.on_add_to_playlist):
+            self.on_add_to_playlist(items)
+        return "break"
+
+    def _on_right_click(self, event) -> None:
+        row = self._row_at(event.y)
+        if row is not None and self._visible[row] not in self._selected_set:
+            self._selected_set = {self._visible[row]}
+            self._selected = self._visible[row]
+            self._request_paint()
+        items = self.selected_items()
+        if not items:
+            return
+        # No Play entry here: double-click / Enter / Play button start playback,
+        # so clicking a menu item can never start a stream by accident.
+        entries: list[tuple[str | None, Callable[[], None]]] = []
+        if callable(self.on_add_to_playlist):
+            entries.append((
+                f"Add {len(items)} to Playlist" if len(items) > 1 else "Add to Playlist",
+                lambda: self.on_add_to_playlist(items),
+            ))
+        if callable(self.on_add_to_favorites):
+            entries.append((
+                f"Star {len(items)} items" if len(items) > 1 else "Add to Favorites",
+                lambda: self.on_add_to_favorites(items),
+            ))
+        if callable(self.on_save_later):
+            entries.append(("Save for Later", lambda: self.on_save_later(items)))
+        if callable(self.on_delete):
+            entries.append((None, lambda: None))
+            entries.append((
+                f"Remove {len(items)} items" if len(items) > 1 else "Remove",
+                lambda: self.on_delete(items),
+            ))
+        if not entries:
+            return
+        menu = PopupMenu(self, entries, width=232)
+        menu.show_at(event.x_root, event.y_root)
 
     def _set_hover(self, row: int | None) -> None:
         if row != self._hover:
             self._hover = row
             self._request_paint()
 
-    def _move_selection(self, step: int) -> None:
+    def _move_selection(self, step: int, *, extend: bool = False) -> None:
         if not self._visible:
             return
         current = self._row_of.get(self._selected) if self._selected is not None else None
@@ -499,6 +757,12 @@ class MediaListView(ctk.CTkFrame):
             row = 0 if step > 0 else len(self._visible) - 1
         else:
             row = min(len(self._visible) - 1, max(0, current + step))
+        if extend:
+            anchor = current if current is not None else row
+            lo, hi = sorted((anchor, row))
+            self._selected_set = set(self._visible[lo:hi + 1])
+        else:
+            self._selected_set = {self._visible[row]}
         self._selected = self._visible[row]
         self._request_paint()
 
@@ -546,6 +810,7 @@ class MediaListView(ctk.CTkFrame):
         self.shutdown()
 
     def shutdown(self) -> None:
+        self._cancel_drag()
         if self._paint_after is not None:
             try:
                 self.after_cancel(self._paint_after)

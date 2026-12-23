@@ -13,6 +13,7 @@ from aurorax.storage.settings import Settings
 from aurorax.ui import dialogs, theme
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
+from aurorax.ui.panels import add_selected_to_favorites
 from aurorax.ui.tasks import TaskRunner
 from aurorax.ui.widgets import tool_button
 
@@ -27,6 +28,7 @@ class FolderPanel(ctk.CTkFrame):
         self._c = controller
         self._settings = settings
         self._tasks = tasks
+        self._history = history
         self._icons = icons or get_icons()
         self._folder: str | None = None
 
@@ -47,6 +49,11 @@ class FolderPanel(ctk.CTkFrame):
             fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER,
             checkmark_color=theme.ACCENT_FG, text_color=theme.TEXT,
         ).pack(side="left")
+        tool_button(
+            toolbar, self._icons, label="", icon="star",
+            command=self._star_selected, width=32,
+            tooltip_text="Add selected item(s) to Favorites",
+        ).pack(side="left", padx=(8, 0))
 
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Open a folder of music or video.",
@@ -65,6 +72,9 @@ class FolderPanel(ctk.CTkFrame):
 
     def _play_from(self, index: int) -> None:
         self._c.play_items(self.list_view.items, start=index)
+
+    def _star_selected(self) -> None:
+        add_selected_to_favorites(self)
 
     def _open_folder(self) -> None:
         folder = filedialog.askdirectory(

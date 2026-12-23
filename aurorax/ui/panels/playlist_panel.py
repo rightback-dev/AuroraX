@@ -1,4 +1,4 @@
-"""The working playlist: add files, a stream URL, import an M3U, save, remove."""
+"""The working playlist: add files, a stream URL, import an M3U, reorder, save, remove."""
 from __future__ import annotations
 
 import logging
@@ -8,6 +8,7 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 from aurorax.core.models import MediaItem, is_stream_uri
+from aurorax.core.play_queue import move_item
 from aurorax.services.controller import PlayerController
 from aurorax.services.logos import LogoService
 from aurorax.services.network import FetchError, fetch_text
@@ -18,6 +19,7 @@ from aurorax.storage.settings import Settings
 from aurorax.ui import dialogs, theme
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
+from aurorax.ui.panels import add_selected_to_favorites
 from aurorax.ui.tasks import TaskRunner
 from aurorax.ui.widgets import tool_button
 
@@ -39,7 +41,7 @@ class PlaylistPanel(ctk.CTkFrame):
         self._icons = icons or get_icons()
         self._playlist_path: Path | None = None
 
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(2, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
@@ -57,17 +59,43 @@ class PlaylistPanel(ctk.CTkFrame):
         self._tool(toolbar, "", "trash", self._clear, kind="danger",
                    tooltip="Clear the playlist")
 
+        reorder_bar = ctk.CTkFrame(self, fg_color="transparent")
+        reorder_bar.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
+        ctk.CTkLabel(
+            reorder_bar, text="Move", anchor="w", font=theme.font(10, "bold"),
+            text_color=theme.TEXT_DIM,
+        ).pack(side="left", padx=(3, 6))
+        tool_button(
+            reorder_bar, self._icons, label="Up", icon="up",
+            command=lambda: self._move_selected(-1), height=30,
+            tooltip_text="Move the selected item up (Alt+↑)",
+        ).pack(side="left", padx=(0, 4))
+        tool_button(
+            reorder_bar, self._icons, label="Down", icon="down",
+            command=lambda: self._move_selected(1), height=30,
+            tooltip_text="Move the selected item down (Alt+↓)",
+        ).pack(side="left", padx=(0, 4))
+        ctk.CTkLabel(
+            reorder_bar, text="or drag rows", anchor="w",
+            font=theme.font(10), text_color=theme.TEXT_DIM,
+        ).pack(side="left", padx=(6, 0))
+        tool_button(
+            reorder_bar, self._icons, label="", icon="star",
+            command=self._star_selected, width=32, height=30,
+            tooltip_text="Add selected item(s) to Favorites",
+        ).pack(side="right")
+
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Add files, a stream URL, or import a playlist.",
             search_placeholder="Search playlist…",
-            history=history, logos=logos,
+            history=history, logos=logos, on_reorder=self._reorder,
         )
-        self.list_view.grid(row=1, column=0, sticky="nsew")
+        self.list_view.grid(row=2, column=0, sticky="nsew")
 
         self.status_label = ctk.CTkLabel(
             self, text="", anchor="w", text_color=theme.TEXT_DIM, font=theme.font(10), height=18
         )
-        self.status_label.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
+        self.status_label.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 8))
 
         controller.subscribe(self._sync_playing_row)
 
@@ -186,12 +214,41 @@ class PlaylistPanel(ctk.CTkFrame):
         self.status_label.configure(text=f"Saved to {path}")
 
     def _remove_selected(self) -> None:
-        index = self.list_view.selected_index()
-        if index is None:
+        selected = set(self.list_view.selected_indices())
+        if not selected:
             return
-        items = list(self.list_view.items)
-        del items[index]
+        count = len(selected)
+        items = [
+            item for index, item in enumerate(self.list_view.items)
+            if index not in selected
+        ]
         self.list_view.set_items(items)
+        self.status_label.configure(
+            text=f"Removed {count} item." if count == 1 else f"Removed {count} items."
+        )
+
+    def _star_selected(self) -> None:
+        add_selected_to_favorites(self)
+
+    def _move_selected(self, step: int) -> None:
+        """Move the selected row one visible position up (-1) or down (+1)."""
+        self.list_view._reorder_selected(step)
+
+    def _reorder(self, from_index: int, to_index: int) -> None:
+        """Apply a drag or keyboard move to the working playlist."""
+        before = self.list_view.items
+        if not (0 <= from_index < len(before)):
+            return
+        moved = before[from_index]
+        after = move_item(before, from_index, to_index)
+        if after == list(before):
+            return
+        new_index = max(0, min(int(to_index), len(after) - 1))
+        self.list_view.set_items(after)
+        self.list_view.reveal_index(new_index)
+        self.status_label.configure(
+            text=f"Moved “{moved.title}” to position {new_index + 1} of {len(after)}."
+        )
 
     def _clear(self) -> None:
         if self._settings.confirm_clear_queue and self.list_view.items:

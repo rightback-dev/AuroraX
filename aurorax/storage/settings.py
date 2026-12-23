@@ -33,6 +33,7 @@ YT_LIMIT_DEFAULT = 20
 YT_QUALITIES = ("360p", "480p", "720p", "1080p", "best")
 YT_QUALITY_DEFAULT = "720p"
 _YT_MODES = ("videos", "music", "live")
+_RADIO_SORTS = ("clickcount", "votes", "bitrate", "name")
 THEME_MODES = ("dark", "light", "system")
 
 
@@ -53,6 +54,9 @@ class Settings:
     youtube_search_mode: str = "videos"  # default YouTube category
     youtube_last_query: str = ""  # remembered between runs
     youtube_quality: str = YT_QUALITY_DEFAULT  # YouTube playback quality: 360p..1080p / best
+    radio_sort: str = "clickcount"  # Radio Browser ordering: clickcount/votes/bitrate/name
+    playback_speed: float = 1.0  # mpv playback speed (0.5x - 2.0x)
+    audio_normalize: bool = False  # mpv dynaudnorm filter
     seek_step: int = 5
     seek_step_long: int = 10
     hardware_decoding: bool = True  # mpv hwdec=auto-safe
@@ -81,6 +85,10 @@ class Settings:
                 valid = isinstance(value, bool)
             elif isinstance(default, int):
                 valid = isinstance(value, int) and not isinstance(value, bool)
+            elif isinstance(default, float):
+                valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+                if valid:
+                    value = float(value)
             else:
                 valid = isinstance(value, type(default))
             if not valid:
@@ -98,6 +106,9 @@ class Settings:
             clean["youtube_quality"] = defaults.youtube_quality
         if clean["theme_mode"] not in THEME_MODES:
             clean["theme_mode"] = defaults.theme_mode
+        if clean["radio_sort"] not in _RADIO_SORTS:
+            clean["radio_sort"] = defaults.radio_sort
+        clean["playback_speed"] = max(0.5, min(2.0, clean["playback_speed"]))
         clean["youtube_last_query"] = clean["youtube_last_query"].strip()[:200]
         return cls(**clean)
 

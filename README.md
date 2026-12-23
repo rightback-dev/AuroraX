@@ -14,22 +14,37 @@ stepper and the quality selector. Screenshots use demo data.*
   compact icon rail on narrow windows), the video stage and the active section
   card, plus a compact single-row transport bar
 - Local audio & video playback, with a folder browser (optional recursive scan)
-- Playlists: add files, add a single stream URL, or **import an M3U/M3U8
-  playlist** from a local file or a URL (IPTV lists, e.g. Free‑TV/IPTV, keep
-  their channel names, logos and groups)
-- A **TV** tab that loads a local M3U/M3U8 channel list (with logos and groups)
-  and remembers the file between runs
+- Playlists: add files, add a stream URL, or **import an M3U/M3U8 playlist**
+  from a local file or a URL (IPTV lists, e.g. Free‑TV/IPTV, keep their channel
+  names, logos and groups). Reorder rows with **Move Up / Down** (`Alt+↑/↓`),
+  **Ctrl+Shift+↑/↓** for a selected block, or by **dragging rows**; the working
+  playlist, last played item and local resume position are restored on restart
+- **Add to Playlist** and **Star** buttons on the Radio, TV and YouTube tabs
+  (and in other lists), working on the whole multi-selection, plus a themed
+  right-click context menu with Add to Playlist, Star, Save for Later and Remove
+- **Up Next** queue view (**Queue** button in the header or `Q`): see upcoming
+  items, jump to one, move or remove queue entries
+- **Watch Later** tab for saved stream/playlist links (right-click → *Save for
+  Later*), backed by the local SQLite database
+- **Drag & drop** media files, M3U playlists or stream URLs onto the window to
+  append them to the Playlist (powered by `tkdnd`, included in the requirements)
+- A **TV** tab that loads a local M3U/M3U8 channel list (with logos and groups),
+  remembers the file between runs, and shows a **Now / Next** EPG strip for the
+  tuned channel; cached EPG guides are pruned at startup (older than 60 days or
+  over 150 MB)
 - TV and radio streams show their **current song or programme/film/series
   title** in the header, window title and TV/Radio on-air strip, using mpv's
   ICY metadata, cached XMLTV EPG guides and station metadata for RTL 102.5,
-  Radio Italia and Radio Bruno
+  Radio Italia and Radio Bruno; the Radio tab also lets you sort stations by
+  Popular, Most votes, Bitrate or Name
 - A **YouTube** tab for videos, music and live streams, with a configurable
   result count per search (1–100), selectable video quality
   (360p / 480p / 720p / 1080p / Best) that can be changed while watching, and
   a remembered last search query (powered by `yt-dlp`, installed with the
   requirements)
 - Recently played, kept in a small local SQLite database, with search and
-  remove-one-row actions; Favorites has the same search and row actions
+  multi-select removal; Favorites supports **M3U export/import** alongside
+  search and multi-select removal
 - **Theme modes**: Dark (default), Light, or **System** to follow the desktop
   appearance, selectable in Settings → Appearance and applied immediately
   without restarting playback. The palette uses calm slate surfaces with a
@@ -40,10 +55,31 @@ stepper and the quality selector. Screenshots use demo data.*
   audio buffer (fewer dropouts while a browser is open), background prefetch
   and logo downloads back off when free RAM is low, decorative animation pauses
   when another app has focus, and lists only paint visible rows
-- Shuffle / repeat (off, all, one), seek bar, volume, mute, sleep timer,
-  copy-link button, player full screen with mouse-activated auto-hiding controls (F11)
-- Settings (volume, last folder, YouTube query/mode/quality, window size, ...)
-  persisted between runs
+- Shuffle / repeat (off, all, one), seek bar, volume, mute, playback speed
+  (`1×` cycles 0.75×–2×), optional audio normalization (`dynaudnorm`), sleep
+  timer, copy-link button, player full screen with mouse-activated auto-hiding
+  controls (F11)
+- Settings (volume, last folder, YouTube query/mode/quality, radio sort,
+  playback speed, audio normalization, window size, ...) persisted between runs
+
+### Keyboard & mouse shortcuts
+
+| Input | Action |
+| --- | --- |
+| `Space`, `← / →`, `Shift+← / →` | Play/pause, seek |
+| `M`, `F` / `F11`, `Esc` | Mute, full screen, exit full screen |
+| `Alt+1…8` | Switch library section |
+| `Ctrl+F`, `Ctrl+A` | Focus list search, select all visible rows |
+| `↑ / ↓`, `Shift+↑ / ↓` | Move selection, extend selection |
+| `Ctrl / Shift + Click` | Toggle / range-select multiple rows |
+| `Enter`, `Double-click` | Play selected item |
+| `Delete`, `S`, `A` | Remove, star, or add selected row(s) to Playlist |
+| Right-click | Context menu (Add, Star, Save for Later, Remove) |
+| `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist |
+| `Q` | Open the Up Next queue |
+| Drop files / links | Add media, M3U or stream URLs to the Playlist |
+
+The `?` button in the header opens the full in-app shortcut reference.
 
 ## Install & run
 

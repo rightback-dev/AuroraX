@@ -227,24 +227,33 @@ class ShortcutsDialog(_ModalDialog):
             "Control playback and move through lists without leaving the video.",
             tone="accent",
         )
+        # Scrollable, height-capped list so a long shortcut reference never
+        # grows taller than the screen.
+        scroll = _SettingsScroll(
+            self._body, fg_color="transparent", width=_BODY_WIDTH, height=360,
+            corner_radius=0, scrollbar_button_color=theme.SURFACE_3,
+            scrollbar_button_hover_color=theme.BORDER,
+        )
+        scroll.grid(row=1, column=0, sticky="ew", pady=(14, 0))
+        scroll.grid_columnconfigure(0, weight=1)
         card = ctk.CTkFrame(
-            self._body, fg_color=theme.SURFACE_2, corner_radius=13,
+            scroll, fg_color=theme.SURFACE_2, corner_radius=13,
             border_width=1, border_color=theme.BORDER,
         )
-        card.grid(row=1, column=0, sticky="ew", pady=(16, 0))
+        card.grid(row=0, column=0, sticky="ew")
         card.grid_columnconfigure(1, weight=1)
         last = len(shortcuts) - 1
         for row, (keys, action) in enumerate(shortcuts):
-            top = 10 if row == 0 else 4
-            bottom = 10 if row == last else 4
+            top = 8 if row == 0 else 2
+            bottom = 8 if row == last else 2
             ctk.CTkLabel(
-                card, text=keys, width=118, height=28, corner_radius=8,
-                fg_color=theme.SURFACE_3, font=theme.font(11, "bold"),
+                card, text=keys, width=118, height=24, corner_radius=8,
+                fg_color=theme.SURFACE_3, font=theme.font(10, "bold"),
                 text_color=theme.TEXT, anchor="center",
             ).grid(row=row, column=0, sticky="w", padx=(12, 10), pady=(top, bottom))
             ctk.CTkLabel(
                 card, text=action, anchor="w", justify="left", wraplength=250,
-                font=theme.font(12), text_color=theme.TEXT_MUTED,
+                font=theme.font(11), text_color=theme.TEXT_MUTED,
             ).grid(row=row, column=1, sticky="ew", padx=(0, 14), pady=(top, bottom))
         self._footer([("Close", None)], row=2, bind_return=True)
 
@@ -497,9 +506,29 @@ class SettingsDialog(_ModalDialog):
             "Seconds skipped with Shift + ← / → for jumping in long videos.",
             labels, f"{settings.seek_step_long} s",
         )
+        self._speed_labels = {
+            "0.75×": 0.75, "1.0×": 1.0, "1.25×": 1.25,
+            "1.5×": 1.5, "2.0×": 2.0,
+        }
+        speed_label = next(
+            (label for label, value in self._speed_labels.items()
+             if abs(value - settings.playback_speed) < 0.01),
+            "1.0×",
+        )
+        self._speed_var = self._choice_row(
+            card, 4, "Playback speed",
+            "Default playback speed; also change it from the speed button on the transport bar.",
+            list(self._speed_labels), speed_label,
+        )
+        self._norm_var = ctk.BooleanVar(value=bool(settings.audio_normalize))
+        self._toggle_row(
+            card, 6, "Audio normalization",
+            "Apply mpv's dynaudnorm filter to even out loud and quiet passages.",
+            self._norm_var,
+        )
         self._hwdec_var = ctk.BooleanVar(value=bool(settings.hardware_decoding))
         self._toggle_row(
-            card, 4, "Hardware video decoding",
+            card, 8, "Hardware video decoding",
             "Use VAAPI hardware decoding when available; turn off to force software decoding.",
             self._hwdec_var, last=True,
         )
@@ -771,6 +800,8 @@ class SettingsDialog(_ModalDialog):
             "youtube_limit": self._yt_limit_labels.get(self._yt_limit_var.get(), 20),
             "youtube_search_mode": self._MODE_LABELS.get(self._yt_mode_var.get(), "videos"),
             "youtube_quality": self._QUALITY_BY_LABEL.get(self._yt_quality_var.get(), "720p"),
+            "playback_speed": self._speed_labels.get(self._speed_var.get(), 1.0),
+            "audio_normalize": bool(self._norm_var.get()),
             "hardware_decoding": bool(self._hwdec_var.get()),
             "show_audio_art": bool(self._art_var.get()),
             "always_on_top": bool(self._topmost_var.get()),

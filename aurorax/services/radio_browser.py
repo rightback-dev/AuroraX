@@ -18,6 +18,14 @@ log = logging.getLogger(__name__)
 _API = "https://de1.api.radio-browser.info/json/stations/search"
 _COUNTRIES_API = "https://de1.api.radio-browser.info/json/countries"
 
+# Allowed Radio Browser ordering keys -> (API order, reverse flag)
+RADIO_SORTS: dict[str, tuple[str, bool]] = {
+    "clickcount": ("clickcount", True),
+    "votes": ("votes", True),
+    "bitrate": ("bitrate", True),
+    "name": ("name", False),
+}
+
 # Known-good SomaFM streams, used when the directory can't be reached.
 _FALLBACK: tuple[tuple[str, str, str], ...] = (
     ("Groove Salad", "groovesalad", "Chill"),
@@ -37,11 +45,15 @@ class RadioBrowser:
     def __init__(self) -> None:
         self._countries: list[tuple[str, str]] | None = None
 
-    def search(self, query: str = "", country: str = "", limit: int = 60) -> list[MediaItem]:
+    def search(
+        self, query: str = "", country: str = "", limit: int = 60,
+        order: str = "clickcount",
+    ) -> list[MediaItem]:
+        api_order, reverse = RADIO_SORTS.get(order, RADIO_SORTS["clickcount"])
         params: dict[str, str | int] = {
             "hidebroken": "true",
-            "order": "clickcount",
-            "reverse": "true",
+            "order": api_order,
+            "reverse": "true" if reverse else "false",
             "limit": max(1, min(int(limit), 200)),
         }
         if query.strip():

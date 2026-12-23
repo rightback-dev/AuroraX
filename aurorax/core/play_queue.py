@@ -11,6 +11,25 @@ from typing import Sequence
 from aurorax.core.models import MediaItem, RepeatMode
 
 
+def move_item(
+    items: Sequence[MediaItem], from_index: int, to_index: int
+) -> list[MediaItem]:
+    """Return ``items`` with the entry at ``from_index`` placed at ``to_index``.
+
+    Pure list reordering shared by the working playlist and its tests. Invalid
+    source indices are a no-op; the destination is clamped to the list bounds.
+    """
+    result = list(items)
+    if not (0 <= from_index < len(result)):
+        return result
+    to_index = max(0, min(int(to_index), len(result) - 1))
+    if to_index == from_index:
+        return result
+    item = result.pop(from_index)
+    result.insert(to_index, item)
+    return result
+
+
 class PlayQueue:
     def __init__(self, rng: random.Random | None = None) -> None:
         self._rng = rng or random.Random()
@@ -58,6 +77,48 @@ class PlayQueue:
         self._repeat = mode
 
     # ---------------------------------------------------------------- changes
+    def move(self, from_index: int, to_index: int) -> None:
+        """Reorder the queue while keeping the currently playing item current."""
+        if not (0 <= from_index < len(self._items)):
+            return
+        old_current = self.current_index
+        to_index = max(0, min(int(to_index), len(self._items) - 1))
+        if to_index == from_index:
+            return
+        self._items = move_item(self._items, from_index, to_index)
+        if from_index < to_index:
+            if old_current == from_index:
+                new_current = to_index
+            elif from_index < old_current <= to_index:
+                new_current = old_current - 1
+            else:
+                new_current = old_current
+        else:
+            if old_current == from_index:
+                new_current = to_index
+            elif to_index <= old_current < from_index:
+                new_current = old_current + 1
+            else:
+                new_current = old_current
+        self._build_order(first=new_current if new_current >= 0 else None)
+
+    def remove_at(self, index: int) -> None:
+        """Remove the queue entry at ``index``, keeping the current item if possible."""
+        if not (0 <= index < len(self._items)):
+            return
+        old_current = self.current_index
+        del self._items[index]
+        if not self._items:
+            self._order, self._pos = [], -1
+            return
+        if old_current == index:
+            new_first = min(index, len(self._items) - 1)
+        elif old_current > index:
+            new_first = old_current - 1
+        else:
+            new_first = old_current
+        self._build_order(first=new_first if new_first >= 0 else None)
+
     def load(self, items: Sequence[MediaItem], start: int = 0) -> None:
         self._items = list(items)
         if not self._items:
