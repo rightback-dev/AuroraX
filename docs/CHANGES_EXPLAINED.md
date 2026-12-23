@@ -858,9 +858,8 @@ leaving full screen always restores the normal cursor.
 - The **Up Next** dialog no longer has an extra `✕` button in its toolbar —
   use the window's normal `×` or `Esc` to close it, just like other pop-ups.
 
-The mini transport is drawn in its own rounded, transparent-cornered floating
-window (the same technique as the fullscreen controls), so its corners show
-the video behind it instead of a square black box.
+The mini transport is docked in the mini window as a normal bottom strip, so
+it moves together with the window with no lag and no separate floating popup.
 
 Closing from mini mode uses the window's normal `×` button; any dialog too big
 for the tiny mini window (such as "Something is playing. Quit anyway?") is

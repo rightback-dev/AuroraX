@@ -193,13 +193,11 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   chrome, lowers `minsize`, places a 340×230 always-on-top window at the right
   edge with a compact transport (`_mini_bar`), and keeps `VideoView` / mpv's
   surface mapped; exiting restores the previous geometry and topmost state.
-  The mini transport sits in a shaped override-redirect toplevel
-  (`apply_rounded_shape`), matching the fullscreen overlay so no square backing
-  shows around its rounded corners. `dialogs._centre()` falls back to the screen
-  centre whenever a modal is larger than its owner window (mini mode), so the
-  normal window `×` quit confirmation fits cleanly. `_position_mini_bar()`
-  caches its last placement and runs on root `<Configure>` and `_pump()` so
-  the transport follows the mini window while it is dragged.
+  The mini transport is a normal docked child row (`_mini_bar` at grid row 2),
+  so it moves with the window natively without a separate toplevel or position
+  syncing. `dialogs._centre()` falls back to the screen centre whenever a modal
+  is larger than its owner window (mini mode), so the normal window `×` quit
+  confirmation fits cleanly.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`
