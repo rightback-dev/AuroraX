@@ -41,7 +41,7 @@ from aurorax.ui.sidebar import SECTIONS, LibrarySidebar, NavigationSidebar
 from aurorax.ui.tasks import TaskRunner
 from aurorax.ui.video_view import VideoView
 from aurorax.ui.widgets import ElidedLabel, Tooltip, _tinted_icon
-from aurorax.ui.window_shape import install_x_error_guard
+from aurorax.ui.window_shape import apply_rounded_shape, install_x_error_guard
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +120,7 @@ class App(ctk.CTk):
         self._mini_mode = False
         self._mini_saved_geometry: str | None = None
         self._mini_bar: ctk.CTkFrame | None = None
+        self._mini_window: ctk.CTkToplevel | None = None
         self._mini_btn_play: ctk.CTkButton | None = None
         self._saved_geometry: str | None = None
         self._state_key = None
@@ -475,13 +476,30 @@ class App(ctk.CTk):
         self.control_bar.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 12))
 
     def _build_mini_bar(self, icons: dict) -> None:
-        """Compact transport shown only in mini-player mode."""
+        """Compact transport shown only in mini-player mode.
+
+        Like the fullscreen overlay, it lives in a rounded, override-redirect
+        toplevel whose X11/Windows window shape is clipped, so the corners show
+        the video instead of a square black backing from VideoView.
+        """
         from aurorax.ui.widgets import tool_button
 
+        mini_window = ctk.CTkToplevel(self)
+        mini_window.withdraw()
+        mini_window.overrideredirect(True)
+        mini_window.transient(self)
+        mini_window.configure(fg_color=theme.SURFACE_2)
+        try:
+            mini_window.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self._mini_window = mini_window
+
         bar = ctk.CTkFrame(
-            self.video_view, fg_color=theme.SURFACE_2, corner_radius=12,
+            mini_window, fg_color=theme.SURFACE_2, corner_radius=12,
             border_width=1, border_color=theme.BORDER,
         )
+        bar.pack(fill="both", expand=True)
         self._mini_bar = bar
         for icon, command in (
             ("prev", self.controller.previous_track),
@@ -500,8 +518,27 @@ class App(ctk.CTk):
             if icon == "play_dark":
                 self._mini_btn_play = button
             button.pack(side="left", padx=(3, 3), pady=3)
-        bar.place_forget()
+        self.video_view.bind("<Configure>", lambda _e: self._position_mini_bar(), add="+")
         self.controller.subscribe(self._sync_mini_bar)
+
+    def _position_mini_bar(self) -> None:
+        """Keep the shaped mini transport centred above the bottom of the stage."""
+        window = self._mini_window
+        if window is None or not self._mini_mode:
+            return
+        try:
+            if not window.winfo_exists():
+                return
+            window.update_idletasks()
+            view = self.video_view
+            width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+            x = view.winfo_rootx() + (view.winfo_width() - width) // 2
+            y = view.winfo_rooty() + view.winfo_height() - height - 8
+            window.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
+            window.update_idletasks()
+            apply_rounded_shape(window, 12)
+        except tk.TclError:
+            pass
 
     def _sync_mini_bar(self) -> None:
         if self._mini_btn_play is None or self._closing:
@@ -538,8 +575,6 @@ class App(ctk.CTk):
         # Keep VideoView and mpv's surface mapped; just give it the whole window.
         self.video_view.grid_configure(column=0, columnspan=3, padx=0, sticky="nsew")
         self.video_view.configure(corner_radius=0, border_width=0)
-        if self._mini_bar is not None:
-            self._mini_bar.place(relx=0.5, rely=1.0, anchor="s", y=-8)
         mini_w, mini_h = 340, 230
         x = max(0, self.winfo_screenwidth() - mini_w - 12)
         y = 72
@@ -550,14 +585,18 @@ class App(ctk.CTk):
             self.attributes("-topmost", True)
         except tk.TclError:
             pass
+        if self._mini_window is not None:
+            self._mini_window.deiconify()
+            self._mini_window.lift()
+        self.after_idle(self._position_mini_bar)
         self._sync_mini_bar()
 
     def _exit_mini_mode(self) -> None:
         if not self._mini_mode:
             return
         self._mini_mode = False
-        if self._mini_bar is not None:
-            self._mini_bar.place_forget()
+        if self._mini_window is not None:
+            self._mini_window.withdraw()
         self.header.grid()
         self.nav.grid()
         self.tabs.grid()

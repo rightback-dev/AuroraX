@@ -41,6 +41,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   bar; restores the normal window and geometry on exit.
 - Removed the redundant close button from the Up Next queue dialog (window
   manager `×` and `Escape` close it).
+- Mini-player transport now uses the same rounded, shaped override-redirect
+  toplevel as the fullscreen controls, so its corners show the video instead of
+  a square black backing.
 
 ### Changed
 - Keyboard shortcuts dialog is now scrollable with a capped height.

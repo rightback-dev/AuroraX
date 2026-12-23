@@ -857,3 +857,7 @@ leaving full screen always restores the normal cursor.
   `Ctrl+Shift+M` again) to get the full window back with its previous size.
 - The **Up Next** dialog no longer has an extra `✕` button in its toolbar —
   use the window's normal `×` or `Esc` to close it, just like other pop-ups.
+
+The mini transport is drawn in its own rounded, transparent-cornered floating
+window (the same technique as the fullscreen controls), so its corners show
+the video behind it instead of a square black box.

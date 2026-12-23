@@ -193,6 +193,9 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   chrome, lowers `minsize`, places a 340×230 always-on-top window at the right
   edge with a compact transport (`_mini_bar`), and keeps `VideoView` / mpv's
   surface mapped; exiting restores the previous geometry and topmost state.
+  The mini transport sits in a shaped override-redirect toplevel
+  (`apply_rounded_shape`), matching the fullscreen overlay so no square backing
+  shows around its rounded corners.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`
