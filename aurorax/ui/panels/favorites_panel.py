@@ -5,11 +5,12 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
+from aurorax.core.play_queue import move_item
 from aurorax.services.controller import PlayerController
 from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.m3u import parse_m3u_file, write_m3u
-from aurorax.ui import dialogs
+from aurorax.ui import dialogs, theme
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
 from aurorax.ui.tasks import TaskRunner
@@ -26,7 +27,7 @@ class FavoritesPanel(ctk.CTkFrame):
         self._tasks = tasks
         self._icons = icons or get_icons()
 
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(2, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
@@ -41,12 +42,34 @@ class FavoritesPanel(ctk.CTkFrame):
         self._tool(toolbar, "", "save", self._export_m3u,
                    tooltip="Export favourites to an M3U playlist")
 
+        reorder_bar = ctk.CTkFrame(self, fg_color="transparent")
+        reorder_bar.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
+        ctk.CTkLabel(
+            reorder_bar, text="Move", anchor="w", font=theme.font(10, "bold"),
+            text_color=theme.TEXT_DIM,
+        ).pack(side="left", padx=(3, 6))
+        tool_button(
+            reorder_bar, self._icons, label="Up", icon="up",
+            command=lambda: self._move_selected(-1), height=30,
+            tooltip_text="Move the selected favourite up (Alt+↑)",
+        ).pack(side="left", padx=(0, 4))
+        tool_button(
+            reorder_bar, self._icons, label="Down", icon="down",
+            command=lambda: self._move_selected(1), height=30,
+            tooltip_text="Move the selected favourite down (Alt+↓)",
+        ).pack(side="left", padx=(0, 4))
+        ctk.CTkLabel(
+            reorder_bar, text="or drag rows", anchor="w",
+            font=theme.font(10), text_color=theme.TEXT_DIM,
+        ).pack(side="left", padx=(6, 0))
+
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Star a channel to save it here.",
             search_placeholder="Search favorites…",
             history=history, logos=logos, on_favorite_changed=self.refresh,
+            on_reorder=self._reorder,
         )
-        self.list_view.grid(row=1, column=0, sticky="nsew")
+        self.list_view.grid(row=2, column=0, sticky="nsew")
 
     def _tool(self, parent, text: str, icon: str, command, *, kind: str = "secondary",
               tooltip: str | None = None) -> ctk.CTkButton:
@@ -62,6 +85,22 @@ class FavoritesPanel(ctk.CTkFrame):
 
     def _play_from(self, index: int) -> None:
         self._c.play_items(self.list_view.items, start=index)
+
+    def _move_selected(self, step: int) -> None:
+        """Move the selected row one visible position up (-1) or down (+1)."""
+        self.list_view._reorder_selected(step)
+
+    def _reorder(self, from_index: int, to_index: int) -> None:
+        """Apply a drag or keyboard move and persist the new favourites order."""
+        before = self.list_view.items
+        if not (0 <= from_index < len(before)):
+            return
+        after = move_item(before, from_index, to_index)
+        if after == list(before):
+            return
+        self._history.set_favorites_order(after)
+        self.list_view.set_items(after)
+        self.list_view.reveal_index(max(0, min(int(to_index), len(after) - 1)))
 
     def _remove_selected(self) -> None:
         items = self.list_view.selected_items()

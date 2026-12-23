@@ -360,6 +360,56 @@ def test_multi_select_add_star_and_delete(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
+def test_favorites_reorder_buttons_drag_and_persistence(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from types import SimpleNamespace
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        items = [
+            MediaItem.from_uri(f"https://example.com/{n}", n, kind=MediaKind.AUDIO)
+            for n in "ABCD"
+        ]
+        for item in items:
+            app.history.set_favorite(item, True)
+        favorites = app._ensure_panel("Favorites")
+        favorites.refresh()
+        lv = favorites.list_view
+        assert [i.title for i in lv.items] == ["D", "C", "B", "A"]  # added DESC
+
+        lv.reveal_index(0)
+        favorites._move_selected(1)
+        assert [i.title for i in lv.items] == ["C", "D", "B", "A"]
+        assert [i.title for i in app.history.favorites()] == ["C", "D", "B", "A"]
+
+        lv.reveal_index(0)
+        lv._on_drag_press(SimpleNamespace(x=120, y=22, state=0))
+        lv._on_drag_motion(SimpleNamespace(x=120, y=120))
+        assert lv._drag_active is True
+        lv._on_drag_release(SimpleNamespace(x=120, y=120))
+        assert [i.title for i in lv.items] == ["D", "B", "C", "A"]
+        favorites.refresh()
+        assert [i.title for i in favorites.list_view.items] == ["D", "B", "C", "A"]
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_batch_shortcuts_context_menu_drop_queue_and_watch_later(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

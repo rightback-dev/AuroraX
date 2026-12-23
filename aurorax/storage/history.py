@@ -151,6 +151,20 @@ class HistoryStore:
         """Just the URIs, for star toggles in lists (no MediaItem allocation)."""
         return {row[0] for row in self._conn.execute("SELECT uri FROM favorites")}
 
+    def set_favorites_order(self, items) -> None:
+        """Persist the displayed order of favourites by re-stamping ``added``.
+
+        Favourites are sorted by ``added DESC``, so assigning distinct decreasing
+        timestamps avoids a schema migration while making the order durable.
+        """
+        base = time.time() + len(items)
+        with self._conn:
+            for index, item in enumerate(items):
+                self._conn.execute(
+                    "UPDATE favorites SET added = ? WHERE uri = ?",
+                    (base - index, item.uri),
+                )
+
     def clear_favorites(self) -> None:
         with self._conn:
             self._conn.execute("DELETE FROM favorites")

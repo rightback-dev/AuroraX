@@ -1,12 +1,19 @@
-# AuroraX Player
+<div align="center">
 
-<p align="center">
-  <img src="aurorax/resources/icons/app_posix.png" alt="AuroraX logo" width="96">
-</p>
+<img src="aurorax/resources/icons/app_posix.png" alt="AuroraX Logo" width="80" />
 
-A lightweight, cross-platform media player built with **CustomTkinter** and
-**mpv** (via `python-mpv`): local audio/video, playlists, and IPTV / internet
-radio streams (M3U / M3U8), all in one small app.
+# AuroraX
+
+**Lightweight, cross-platform media player built with CustomTkinter and mpv**
+
+[Report a Bug](../../issues/new) · [Suggest a Feature](../../issues/new)
+
+</div>
+
+---
+
+A lightweight, cross-platform media player for local audio/video, playlists,
+and IPTV / internet radio streams (M3U / M3U8), all in one small app.
 
 ![AuroraX YouTube tab with results, result count and quality controls](docs/screenshots/youtube.png)
 
@@ -47,8 +54,9 @@ stepper and the quality selector. Screenshots use demo data.*
   a remembered last search query (powered by `yt-dlp`, installed with the
   requirements)
 - Recently played, kept in a small local SQLite database, with search and
-  multi-select removal; Favorites supports **M3U export/import** alongside
-  search and multi-select removal
+  multi-select removal; Favorites supports **reordering** (Move Up/Down,
+  `Alt+↑/↓`, drag rows, persisted in SQLite), **M3U export/import**, search and
+  multi-select removal
 - **Theme modes**: Dark (default), Light, or **System** to follow the desktop
   appearance, selectable in Settings → Appearance and applied immediately
   without restarting playback. The palette uses calm slate surfaces with a
@@ -79,7 +87,7 @@ stepper and the quality selector. Screenshots use demo data.*
 | `Enter`, `Double-click` | Play selected item |
 | `Delete`, `S`, `A` | Remove, star, or add selected row(s) to Playlist |
 | Right-click | Context menu (Add, Star, Save for Later, Remove) |
-| `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist |
+| `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist or Favorites |
 | `Q` | Open the Up Next queue |
 | Drop files / links | Add media, M3U or stream URLs to the Playlist |
 

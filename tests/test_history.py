@@ -101,6 +101,25 @@ def test_favorites_toggle_and_favorite_uris(tmp_path):
         store.close()
 
 
+def test_favorites_order_persists(tmp_path):
+    path = tmp_path / "history.db"
+    store = HistoryStore(path)
+    try:
+        items = [stream_item(f"https://example.com/{n}", n) for n in "ABCD"]
+        for item in items:
+            store.set_favorite(item, True)
+        reordered = [items[2], items[0], items[3], items[1]]
+        store.set_favorites_order(reordered)
+        assert [item.title for item in store.favorites()] == ["C", "A", "D", "B"]
+    finally:
+        store.close()
+    reopened = HistoryStore(path)
+    try:
+        assert [item.title for item in reopened.favorites()] == ["C", "A", "D", "B"]
+    finally:
+        reopened.close()
+
+
 def test_saved_playlists(tmp_path):
     store = HistoryStore(tmp_path / "history.db")
     try:

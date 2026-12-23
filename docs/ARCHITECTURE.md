@@ -177,6 +177,8 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   The working playlist, last played item and local resume point go to
   `data/playlist.json` (`storage/playlist_state.py`) on close and are restored on
   startup; `PlayerController.set_resume()` seeks when that item is next played.
+  Favourite order is stored in SQLite via `HistoryStore.set_favorites_order()`
+  (re-stamping `added`, no schema bump).
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`

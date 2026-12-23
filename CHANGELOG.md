@@ -28,7 +28,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   persisted in settings.
 - **Playback speed** control (`1×` button cycling 0.75×–2×) and optional
   **audio normalization** (`dynaudnorm`) in Settings.
-- **M3U export/import** for Favorites.
+- **M3U export/import** and persistent **reordering** (Move Up/Down,
+  `Alt+↑/↓`, drag rows) for Favorites.
 
 ### Changed
 - Keyboard shortcuts dialog is now scrollable with a capped height.
