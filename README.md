@@ -1,5 +1,9 @@
 # AuroraX Player
 
+<p align="center">
+  <img src="aurorax/resources/icons/app_posix.png" alt="AuroraX logo" width="96">
+</p>
+
 A lightweight, cross-platform media player built with **CustomTkinter** and
 **mpv** (via `python-mpv`): local audio/video, playlists, and IPTV / internet
 radio streams (M3U / M3U8), all in one small app.
