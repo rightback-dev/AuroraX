@@ -121,6 +121,7 @@ class App(ctk.CTk):
         self._mini_saved_geometry: str | None = None
         self._mini_bar: ctk.CTkFrame | None = None
         self._mini_window: ctk.CTkToplevel | None = None
+        self._mini_bar_pos: tuple[int, int, int, int] | None = None
         self._mini_btn_play: ctk.CTkButton | None = None
         self._saved_geometry: str | None = None
         self._state_key = None
@@ -359,6 +360,8 @@ class App(ctk.CTk):
         if getattr(event, "widget", None) is not self:
             return
         self._sync_nav_width(int(getattr(event, "width", 0) or 0))
+        if self._mini_mode:
+            self._position_mini_bar()
 
     def _sync_nav_width(self, width: int) -> None:
         nav = getattr(self, "nav", None)
@@ -518,14 +521,6 @@ class App(ctk.CTk):
             if icon == "play_dark":
                 self._mini_btn_play = button
             button.pack(side="left", padx=(3, 3), pady=3)
-        close = ctk.CTkButton(
-            bar, text="✕", width=30, height=30, corner_radius=10,
-            border_spacing=0, font=theme.font(10, "bold"),
-            fg_color="transparent", hover_color=theme.SURFACE_3,
-            text_color=theme.TEXT_MUTED, command=self._mini_close,
-        )
-        close.pack(side="left", padx=(3, 3), pady=3)
-        Tooltip(close, "Close AuroraX")
         self.video_view.bind("<Configure>", lambda _e: self._position_mini_bar(), add="+")
         self.controller.subscribe(self._sync_mini_bar)
 
@@ -542,7 +537,12 @@ class App(ctk.CTk):
             width, height = window.winfo_reqwidth(), window.winfo_reqheight()
             x = view.winfo_rootx() + (view.winfo_width() - width) // 2
             y = view.winfo_rooty() + view.winfo_height() - height - 8
-            window.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
+            x, y = max(0, x), max(0, y)
+            pos = (x, y, width, height)
+            if pos == self._mini_bar_pos:
+                return
+            self._mini_bar_pos = pos
+            window.geometry(f"{width}x{height}+{x}+{y}")
             window.update_idletasks()
             apply_rounded_shape(window, 12)
         except tk.TclError:
@@ -558,11 +558,6 @@ class App(ctk.CTk):
             )
         except tk.TclError:
             pass
-
-    def _mini_close(self) -> None:
-        """Restore the full window before the quit confirmation so it fits."""
-        self._exit_mini_mode()
-        self._on_close()
 
     def _toggle_mini_mode(self) -> None:
         if self._mini_mode:
@@ -598,6 +593,7 @@ class App(ctk.CTk):
             self.attributes("-topmost", True)
         except tk.TclError:
             pass
+        self._mini_bar_pos = None
         if self._mini_window is not None:
             self._mini_window.deiconify()
             self._mini_window.lift()
@@ -608,6 +604,7 @@ class App(ctk.CTk):
         if not self._mini_mode:
             return
         self._mini_mode = False
+        self._mini_bar_pos = None
         if self._mini_window is not None:
             self._mini_window.withdraw()
         self.header.grid()
@@ -1331,6 +1328,8 @@ class App(ctk.CTk):
         install_x_error_guard()
         self.controller.pump()
         self._on_state_changed()
+        if self._mini_mode:
+            self._position_mini_bar()
         try:
             self._pump_id = self.after(_PUMP_MS, self._pump)
         except tk.TclError:

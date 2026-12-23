@@ -685,17 +685,15 @@ def test_mini_close_confirmation_centers_on_screen(tmp_path, monkeypatch):
         app.update()
         app._toggle_mini_mode()
         app.update_idletasks()
-        called = []
-        monkeypatch.setattr(app, "_on_close", lambda: called.append(True))
-        app._mini_close()
-        assert app._mini_mode is False
-        assert called == [True]
+        assert app._mini_mode is True
+        # The mini bar has no redundant close button; the window's own X is used.
+        assert not any(
+            getattr(child, "_text", "") == "✕"
+            for child in app._mini_bar.winfo_children()
+        )
+        app._exit_mini_mode()
     finally:
-        monkeypatch.undo()
-        try:
-            app._on_close()
-        except Exception:
-            pass
+        app._on_close()
         gc.unfreeze()
 
 
@@ -727,6 +725,16 @@ def test_mini_mode_and_queue_dialog_close_button(tmp_path, monkeypatch):
         assert not app.control_bar.winfo_ismapped()
         assert app._mini_bar.winfo_ismapped()
         assert app.winfo_width() == 340 and app.winfo_height() == 230
+
+        # Dragging the mini window keeps the floating transport attached to it.
+        app.geometry("+300+200")
+        app.update_idletasks()
+        app.update()
+        view, mini = app.video_view, app._mini_window
+        expected_x = view.winfo_rootx() + (view.winfo_width() - mini.winfo_width()) // 2
+        expected_y = view.winfo_rooty() + view.winfo_height() - mini.winfo_height() - 8
+        assert mini.winfo_rootx() == expected_x
+        assert mini.winfo_rooty() == expected_y
 
         app._toggle_mini_mode()
         app.update_idletasks()
