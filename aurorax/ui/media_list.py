@@ -452,13 +452,15 @@ class MediaListView(ctk.CTkFrame):
         title_font = theme.font(12)
         group_font = theme.font(11)
         badge_font = theme.font(9)
-        reserve = 104 if self._progress_source is not None else 8
-        title_max = (group_x - 10 if show_group else width - reserve) - _TITLE_X
-        group_max = width - group_x - reserve
         for row in range(first, last):
             index = self._visible[row]
             item = self._items[index]
             y = row * _ROW_H
+            info = self._progress_source(item.uri) if self._progress_source is not None else None
+            has_badge = info is not None and info[0] > 3.0
+            reserve = 104 if has_badge else 8
+            title_max = (group_x - 10 if show_group else width - reserve) - _TITLE_X
+            group_max = width - group_x - reserve
             colour = self._row_colour(row, index)
             if colour != theme.ODD_ROW:
                 # Crisp flat rectangles: smooth/polygon pills looked fuzzy at
@@ -484,20 +486,18 @@ class MediaListView(ctk.CTkFrame):
             canvas.create_text(
                 _TITLE_X, y + _ROW_H / 2, text=title, anchor="w", fill=text_colour, font=title_font
             )
-            if show_group and item.group:
+            if show_group and item.group and group_max >= 50:
                 group = self._fit_text(item.group, group_font, group_max, self._trunc_cache, 11)
                 canvas.create_text(
                     group_x, y + _ROW_H / 2, text=group, anchor="w",
                     fill=theme.TEXT_MUTED, font=group_font,
                 )
-            if self._progress_source is not None:
-                info = self._progress_source(item.uri)
-                if info is not None and info[0] > 3.0:
-                    badge = f"{format_time(info[0])} / {format_time(info[1])}"
-                    canvas.create_text(
-                        width - 10, y + _ROW_H / 2, text=badge, anchor="e",
-                        fill=theme.ACCENT, font=badge_font,
-                    )
+            if has_badge:
+                badge = f"{format_time(info[0])} / {format_time(info[1])}"
+                canvas.create_text(
+                    width - 10, y + _ROW_H / 2, text=badge, anchor="e",
+                    fill=theme.ACCENT, font=badge_font,
+                )
         if self._drag_active and self._drag_droprow is not None:
             dy = self._drag_droprow * _ROW_H
             canvas.create_rectangle(

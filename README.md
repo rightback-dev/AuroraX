@@ -75,7 +75,7 @@ stepper and the quality selector. Screenshots use demo data.*
 - Shuffle / repeat (off, all, one), seek bar, volume, mute, playback speed
   (`1×` cycles 0.75×–2×), optional audio normalization (`dynaudnorm`), sleep
   timer, copy-link button, player full screen with mouse-activated auto-hiding
-  controls (F11)
+  controls and cursor (F11)
 - Settings (volume, last folder, YouTube query/mode/quality, radio sort,
   playback speed, audio normalization, resume playback, window size, ...)
   persisted between runs
@@ -163,6 +163,12 @@ ruff check aurorax tests    # lint (ruff is included in requirements-dev.txt)
 The GitHub Actions workflow in `.github/workflows/tests.yml` runs lint and the
 full suite (on `xvfb` with `libmpv2`) for Python 3.10 and 3.12. See
 `CHANGELOG.md` for notable changes.
+
+![AuroraX Recent tab with resume badges](docs/screenshots/recent.png)
+
+*The Recent tab shows `4:55 / 23:40` badges for local files and YouTube videos
+that can be resumed; live TV and radio channels never show one. Right-click a
+row to start it from the beginning.*
 
 ![AuroraX Settings dialog](docs/screenshots/settings.png)
 

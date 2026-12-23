@@ -745,3 +745,105 @@ screenshots and added an integration check for the fullscreen overlay layout.
 | `aurorax/ui/main_window.py`, `controls.py`, `now_playing.py` | Promote stream title, fixed 40 px header logo, real app icon in header/idle states | The visible improvements in the header, overlay and TV/Radio strip |
 | `aurorax/resources/playlists/freetv.m3u8` | Current guide links (`US2`, `CA2`, `SA2`, ...); dead guide links removed; Radio Bruno TV entry | More bundled channels get programme listings |
 | `tests/test_epg.py`, `tests/test_now_playing.py`, `tests/test_metadata.py`, `tests/test_m3u.py`, `tests/test_history.py`, `tests/test_controller.py`, `tests/test_integration.py` | Coverage for EPG matching/caching, station providers, guide persistence, async controller flow, title display and icon sizing | Locks in the new behaviour and prevents regressions |
+
+---
+
+# What We Changed Later (2026-12-22 / 23)
+
+This section covers the follow-up round in plain language. For the older
+redesign, YouTube controls and low-memory work, see the sections above.
+
+**Short version:** you can now select several rows at once, move rows around,
+drop files onto the window, pick up a video where you stopped, see what is up
+next in the queue, save links for later, and use a few extra playback controls.
+Full screen also hides the mouse pointer together with the controls.
+
+## 1. Working with more than one row at a time
+
+Every list now understands **multi-selection**:
+
+- Hold **Ctrl** and click to add or remove individual rows.
+- Hold **Shift** and click (or use `Shift+↑/↓`) to select a range.
+- Press **Ctrl+A** to select all visible rows.
+
+Once rows are selected, the toolbar buttons, the keyboard shortcuts and the
+**right-click menu** act on all of them at once:
+
+- `Delete` removes the selected rows (Playlist, Recent, Favorites).
+- `S` stars them (adds them to Favorites).
+- `A` adds them to the Playlist (Radio, TV, YouTube, Watch Later).
+- Right-click shows a rounded themed menu with *Add to Playlist*, *Star*,
+  *Save for Later*, *Start from beginning* (Recent) and *Remove*.
+  There is intentionally no *Play* item in that menu so a stray click cannot
+  start a stream by accident; double-click or `Enter` still plays.
+
+## 2. Reordering the Playlist and Favorites
+
+Both the **Playlist** tab and the **Favorites** tab can be reordered:
+
+- Use the **Move Up / Down** buttons, `Alt+↑/↓`, or `Ctrl+Shift+↑/↓` to move
+  several selected rows as a block.
+- Or simply **drag a row** up/down — a blue line shows where it will land.
+- Favorite order is saved in SQLite, so your arrangement survives restarts.
+
+## 3. Drag and drop from your desktop
+
+You can drag media files, `.m3u`/`.m3u8` playlists, or stream/YouTube links
+from your file manager or browser straight onto the AuroraX window. The right
+card border lights up while you drag, and dropped items are appended to the
+Playlist. This uses the small `python-tkdnd` library included in the
+requirements, so no extra setup is needed. The **Files**, **URL** and
+**Import** buttons in the Playlist still work the same way.
+
+## 4. Resume playback (local files and YouTube)
+
+If you stop a video at `4:55` and play it again later, AuroraX starts at
+`4:55` and briefly shows *Resumed at 04:55* in the header.
+
+- The **Recent** tab shows a small accent badge like `04:55 / 23:40` for items
+  that have a saved position. Right-click → *Start from beginning* clears it.
+- **Live TV/IPTV and radio are never resumed** — only on-demand media with a
+  finite duration (local files, YouTube videos and similar VOD streams).
+- YouTube links pointing at the same video (`youtu.be/...` and
+  `youtube.com/watch?v=...`) share one saved position.
+- When a video reaches the end, its saved position is cleared so it starts from
+  the beginning next time. Switching to a different video never copies the
+  previous video's position onto the new one.
+- Settings → Playback → **Resume playback** turns the feature off if you prefer.
+- Positions live in SQLite schema v4 (`playback_positions`); older history
+  databases are upgraded automatically.
+
+## 5. Up Next, Watch Later and the other new controls
+
+| Feature | What it does |
+| --- | --- |
+| **Queue** button (or `Q`) | Opens the *Up Next* dialog showing the playback queue with Play, Up, Down and Remove |
+| **Watch Later** tab | Shows links saved with right-click → *Save for Later*; click again to remove |
+| **TV Now / Next strip** | Shows the current and upcoming programme from the cached XMLTV guide for the playing channel |
+| **Radio Sort** button | Sort stations by Popular, Most votes, Bitrate or Name A–Z (remembered between runs) |
+| **`1×` speed button** | Cycles playback speed through 0.75×, 1×, 1.25×, 1.5×, 2× |
+| **Audio normalization** | Settings toggle applying mpv's `dynaudnorm` filter to level out quiet/loud passages |
+| **Favorites Import / Export** | Save your starred channels/tracks as an M3U file or star everything from an M3U file |
+| **Playlist restore** | The working playlist, last played item and local resume point are restored when AuroraX starts |
+| **EPG cache pruning** | Cached guide files older than 60 days or over 150 MB are cleaned up at startup, like the logo cache |
+
+## 6. Full-screen cursor
+
+When full-screen controls fade away after inactivity, the **mouse cursor now
+hides with them**. Moving the mouse wakes both the controls and the cursor;
+leaving full screen always restores the normal cursor.
+
+## 7. New/changed files in this round
+
+| File | What changed |
+| --- | --- |
+| `aurorax/core/metadata.py`, `aurorax/core/models.py` | `resume_key()` canonical YouTube IDs, `is_resumable()` live-stream guard |
+| `aurorax/storage/history.py` | Schema v4 `playback_positions`, `set_favorites_order()`, position helpers |
+| `aurorax/storage/playlist_state.py` | Defensive JSON snapshot of the working playlist and resume point |
+| `aurorax/services/controller.py` | Throttled position saving/restoring, loaded-item tracking, speed and normalization commands |
+| `aurorax/services/epg.py`, `aurorax/core/epg.py` | `lookup_with_next()`, `next_programme()`, startup `prune_cache()` |
+| `aurorax/services/radio_browser.py`, `aurorax/storage/settings.py` | Radio sort orders, `resume_playback`, `playback_speed`, `audio_normalize`, `radio_sort` |
+| `aurorax/ui/media_list.py`, `aurorax/ui/popup_menu.py` | Multi-selection, drag reordering, batch keys/context menu, resume badges |
+| `aurorax/ui/panels/watch_later_panel.py`, `aurorax/ui/queue_dialog.py` | New Watch Later tab and Up Next dialog |
+| `aurorax/ui/panels/{playlist,favorites,recent,radio,tv,youtube,folder}_panel.py` | Batch/reorder/star/import-export/EPG/sort wiring |
+| `aurorax/ui/main_window.py`, `aurorax/ui/video_view.py`, `aurorax/ui/controls.py`, `aurorax/ui/dialogs.py` | tkdnd drop target, resume notices, full-screen cursor hiding, scrollable shortcuts dialog, new Settings rows |

@@ -259,8 +259,7 @@ class VideoView(ctk.CTkFrame):
             if self._overlay_window is not None:
                 self._overlay_window.withdraw()
                 self._set_overlay_alpha(1.0)
-            self.configure(cursor="")
-            self.surface.configure(cursor="")
+            self._set_pointer_visible(True)
             self._overlay_visible = False
 
     def refresh_control_bar(self) -> None:
@@ -329,8 +328,7 @@ class VideoView(ctk.CTkFrame):
         except tk.TclError:
             pass
         self._shape_overlay()
-        self.configure(cursor="")
-        self.surface.configure(cursor="")
+        self._set_pointer_visible(True)
         self._overlay_after = self.after(self._overlay_hide_ms, self._hide_overlay)
 
     def _hide_overlay(self) -> None:
@@ -349,8 +347,18 @@ class VideoView(ctk.CTkFrame):
             self._overlay_window.withdraw()
             self._overlay_visible = False
             self._fade_after = None
+            self._set_pointer_visible(False)
         else:
             self._fade_after = self.after(30, self._fade_step)
+
+    def _set_pointer_visible(self, visible: bool) -> None:
+        """Hide or restore the mouse cursor with the fullscreen controls."""
+        cursor = "" if visible else "none"
+        for widget in (self.winfo_toplevel(), self, self.surface):
+            try:
+                widget.configure(cursor=cursor)
+            except tk.TclError:
+                pass
 
     def _set_overlay_alpha(self, value: float) -> None:
         if self._overlay_window is None:

@@ -34,6 +34,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   positions stored in SQLite schema v4 with canonical YouTube video keys,
   `4:55 / 23:40` badges in Recent, *Start from beginning* context action,
   brief "Resumed at …" header notice and a Settings toggle.
+- Full-screen mouse cursor now hides together with the auto-hiding controls
+  and returns on pointer movement or leaving full screen.
 
 ### Changed
 - Keyboard shortcuts dialog is now scrollable with a capped height.

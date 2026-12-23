@@ -589,6 +589,32 @@ def test_hardware_decoding_and_volume_commands_reach_engine(make_controller):
     assert engine.muted is True
 
 
+def test_switching_videos_does_not_apply_previous_position(tmp_path):
+    engine = FakeEngine()
+    history = HistoryStore(tmp_path / "history.db")
+    try:
+        controller = PlayerController(engine, Settings(), history, prefetcher=object())
+        a = MediaItem.from_uri("https://youtu.be/AAAAAAAAAAA", "A", kind=MediaKind.VIDEO)
+        b = MediaItem.from_uri("https://youtu.be/BBBBBBBBBBB", "B", kind=MediaKind.VIDEO)
+        engine.duration = 2400.0
+
+        controller.play_items([a])
+        engine.queue(EngineEventType.LOADED)
+        engine.position = 1210.0  # 20:10 of 40:00
+        controller._last_position_save = 0.0
+        controller.pump()
+        assert history.position_for(a.uri) == 1210.0
+
+        controller.play_items([b])
+        engine.queue(EngineEventType.LOADED)
+        controller.pump()
+        assert ("seek_absolute", 1210.0) not in engine.calls
+        assert history.position_for(b.uri) == 0.0
+        assert history.position_for(a.uri) == 1210.0
+    finally:
+        history.close()
+
+
 def test_resume_position_saved_and_restored_for_vod_only(tmp_path):
     engine = FakeEngine()
     history = HistoryStore(tmp_path / "history.db")

@@ -183,7 +183,12 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   `playback_positions` table keyed by `core/metadata.resume_key()` (canonical
   YouTube video ID or raw URI); `core/models.is_resumable()` restricts resuming
   to finite-duration, non-EPG, non-radio items and `PlayerController` throttles
-  writes to every 5 s plus stop/track-change/close, clearing on EOF.
+  writes to every 5 s plus stop/track-change/close, clearing on EOF. The
+  controller tracks `_loaded_item` separately from `queue.current` so switching
+  items can never save the outgoing position under the incoming item's URI.
+- Full-screen `VideoView` hides the mouse cursor (`cursor="none"` on the root,
+  view and surface) once the overlay fade completes, restoring it on pointer
+  activity or exit.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`

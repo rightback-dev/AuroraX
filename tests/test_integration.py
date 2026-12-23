@@ -643,6 +643,52 @@ def test_playlist_restores_on_restart_and_favorites_m3u_roundtrip(tmp_path, monk
         gc.unfreeze()
 
 
+def test_fullscreen_cursor_hides_with_controls(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        app._toggle_player_fullscreen()
+        app.update_idletasks()
+        view = app.video_view
+        assert view._overlay_visible is True
+        assert view.surface.cget("cursor") == ""
+
+        view._hide_overlay()
+        for _ in range(20):
+            if view._fade_after is None:
+                break
+            view.after_cancel(view._fade_after)
+            view._fade_after = None
+            view._fade_step()
+        assert view._overlay_visible is False
+        assert view.surface.cget("cursor") == "none"
+        assert app.cget("cursor") == "none"
+
+        view._on_mouse_motion()
+        assert view._overlay_visible is True
+        assert view.surface.cget("cursor") == ""
+        assert app.cget("cursor") == ""
+        app._exit_player_fullscreen()
+        assert app.cget("cursor") == ""
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_fullscreen_overlay_layout(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

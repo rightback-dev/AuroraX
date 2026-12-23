@@ -66,6 +66,7 @@ class PlayerController:
         self._now_expires_at = 0.0
         self._shutdown = False
         self._pending_resume: float | None = None
+        self._loaded_item: MediaItem | None = None  # item actually loaded in the engine
         self._resume_uri: str | None = None
         self._resume_at: float = 0.0
         self._last_position_save = 0.0
@@ -222,6 +223,7 @@ class PlayerController:
         if self._status is not PlaybackStatus.STOPPED:
             self._maybe_save_position(force=True)
             self._engine.stop()
+        self._loaded_item = None
         self._pending_resume = None
         self._resumed_at = None
         self._error = None
@@ -438,7 +440,7 @@ class PlayerController:
         """Persist the playback position of on-demand items, throttled."""
         if self._history is None or not self._settings.resume_playback:
             return
-        item = self.queue.current
+        item = self._loaded_item
         if item is None or self._status is PlaybackStatus.STOPPED:
             return
         duration = self.duration
@@ -564,6 +566,7 @@ class PlayerController:
         if item is None:
             return
         self._maybe_save_position(force=True)  # flush the outgoing item's position
+        self._loaded_item = item
         self._error = None
         self._stream_title = ""
         self._resumed_at = None
@@ -587,7 +590,7 @@ class PlayerController:
         self._set_status(PlaybackStatus.PLAYING)
 
     def _on_track_ended(self) -> None:
-        finished = self.queue.current
+        finished = self._loaded_item
         if finished is not None and self._history is not None:
             try:
                 self._history.clear_position(finished.uri)
