@@ -727,6 +727,21 @@ def test_mini_mode_and_queue_dialog_close_button(tmp_path, monkeypatch):
         assert not app.control_bar.winfo_ismapped()
         assert app._mini_bar.winfo_ismapped()
         assert app.winfo_width() == 340 and app.winfo_height() == 230
+        mini_buttons = [
+            child
+            for child in app._mini_bar.winfo_children()[0].winfo_children()
+            if hasattr(child, "_text")
+        ]
+        assert len(mini_buttons) == 5
+        assert mini_buttons[0] is app._mini_btn_mute  # left of Previous
+        muted_before = app.controller.muted
+        mini_buttons[0].invoke()
+        assert app.controller.muted is not muted_before
+        assert app._mini_btn_mute._image is app._icons[
+            "volume_off" if app.controller.muted else "volume_on"
+        ]
+        mini_buttons[0].invoke()  # restore
+        assert app.controller.muted is muted_before
         # The transport is docked inside the mini window (part of its layout).
         assert app._mini_bar.winfo_rootx() >= app.winfo_rootx()
         assert (

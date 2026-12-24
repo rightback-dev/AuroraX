@@ -860,6 +860,7 @@ leaving full screen always restores the normal cursor.
 
 The mini transport is docked in the mini window as a normal bottom strip, so
 it moves together with the window with no lag and no separate floating popup.
+Its buttons are mute/unmute, previous, play/pause, next and restore.
 
 Closing from mini mode uses the window's normal `×` button; any dialog too big
 for the tiny mini window (such as "Something is playing. Quit anyway?") is

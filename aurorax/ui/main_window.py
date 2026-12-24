@@ -121,6 +121,7 @@ class App(ctk.CTk):
         self._mini_saved_geometry: str | None = None
         self._mini_bar: ctk.CTkFrame | None = None
         self._mini_btn_play: ctk.CTkButton | None = None
+        self._mini_btn_mute: ctk.CTkButton | None = None
         self._saved_geometry: str | None = None
         self._state_key = None
         self._header_key = None
@@ -488,11 +489,12 @@ class App(ctk.CTk):
             border_width=1, border_color=theme.BORDER,
         )
         self._mini_bar = bar
-        bar.grid(row=2, column=0, sticky="ew", padx=8, pady=(0, 8))
+        bar.grid(row=2, column=0, sticky="ew", padx=8, pady=(8, 8))
         bar.grid_remove()
         inner = ctk.CTkFrame(bar, fg_color="transparent")
         inner.pack(expand=True)
         for icon, command in (
+            ("volume_on", self.controller.toggle_mute),
             ("prev", self.controller.previous_track),
             ("play_dark", self.controller.toggle_pause),
             ("next", self.controller.next_track),
@@ -502,12 +504,15 @@ class App(ctk.CTk):
                 inner, icons, label="", icon=icon, command=command,
                 width=32, height=30,
                 tooltip_text={
+                    "volume_on": "Mute / unmute",
                     "prev": "Previous", "next": "Next",
                     "expand": "Restore the full window",
                 }.get(icon, "Play / pause"),
             )
             if icon == "play_dark":
                 self._mini_btn_play = button
+            elif icon == "volume_on":
+                self._mini_btn_mute = button
             button.pack(side="left", padx=(3, 3), pady=3)
         self.controller.subscribe(self._sync_mini_bar)
 
@@ -519,6 +524,10 @@ class App(ctk.CTk):
             self._mini_btn_play.configure(
                 image=self._icons["pause_dark" if playing else "play_dark"]
             )
+            if self._mini_btn_mute is not None:
+                self._mini_btn_mute.configure(
+                    image=self._icons["volume_off" if self.controller.muted else "volume_on"]
+                )
         except tk.TclError:
             pass
 

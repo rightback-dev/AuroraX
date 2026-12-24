@@ -46,6 +46,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
   a square black backing.
 - Modals larger than their owner (e.g. quit confirmation in mini mode) now
   centre on the screen instead of overflowing the mini window.
+- Mini-player transport gained a mute/unmute button to the left of Previous.
 - Mini-player transport is now a docked child bar inside the mini window
   instead of a floating shaped toplevel, so it moves with the window with no
   lag and no separate popup; closing uses the window's own `×`.
