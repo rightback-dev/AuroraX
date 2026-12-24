@@ -32,7 +32,7 @@ YT_LIMIT_MAX = 100
 YT_LIMIT_DEFAULT = 20
 YT_QUALITIES = ("360p", "480p", "720p", "1080p", "best")
 YT_QUALITY_DEFAULT = "720p"
-_YT_MODES = ("videos", "music", "live")
+_YT_MODES = ("videos", "music", "playlists")
 _RADIO_SORTS = ("clickcount", "votes", "bitrate", "name")
 _DOWNLOAD_QUALITY_MODES = ("ask", "youtube")
 THEME_MODES = ("dark", "light", "system")
@@ -54,6 +54,7 @@ class Settings:
     youtube_limit: int = YT_LIMIT_DEFAULT  # default results per YouTube search (1-100)
     youtube_search_mode: str = "videos"  # default YouTube category
     youtube_last_query: str = ""  # remembered between runs
+    youtube_remember_query: bool = True  # restore the last YouTube search on launch
     youtube_quality: str = YT_QUALITY_DEFAULT  # YouTube playback quality: 360p..1080p / best
     radio_sort: str = "clickcount"  # Radio Browser ordering: clickcount/votes/bitrate/name
     download_dir: str = ""  # empty -> ~/Downloads/AuroraX
@@ -111,6 +112,8 @@ class Settings:
         if clean["repeat"] not in {mode.value for mode in RepeatMode}:
             clean["repeat"] = defaults.repeat
         clean["youtube_limit"] = max(YT_LIMIT_MIN, min(YT_LIMIT_MAX, clean["youtube_limit"]))
+        if clean["youtube_search_mode"] == "live":  # legacy Live mode became Playlists
+            clean["youtube_search_mode"] = "playlists"
         if clean["youtube_search_mode"] not in _YT_MODES:
             clean["youtube_search_mode"] = defaults.youtube_search_mode
         if clean["youtube_quality"] not in YT_QUALITIES:
@@ -124,6 +127,8 @@ class Settings:
         clean["download_dir"] = clean["download_dir"].strip()[:400]
         clean["playback_speed"] = max(0.5, min(2.0, clean["playback_speed"]))
         clean["youtube_last_query"] = clean["youtube_last_query"].strip()[:200]
+        if not clean["youtube_remember_query"]:
+            clean["youtube_last_query"] = ""
         return cls(**clean)
 
     def to_dict(self) -> dict:

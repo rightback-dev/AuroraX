@@ -184,12 +184,15 @@ def _add_icon(px: int = 256) -> Image.Image:
 
 
 def _arrow_icon(direction: str, px: int = 256) -> Image.Image:
-    """A simple up/down arrow for playlist move buttons."""
+    """A simple directional arrow for playlist navigation and move buttons."""
     img = _blank(px)
     d = ImageDraw.Draw(img)
     if direction == "down":
         d.line([(128, 46), (128, 190)], fill=_BLACK, width=22)
         d.line([(68, 130), (128, 190), (188, 130)], fill=_BLACK, width=22, joint="curve")
+    elif direction == "left":
+        d.line([(210, 128), (66, 128)], fill=_BLACK, width=22)
+        d.line([(126, 68), (66, 128), (126, 188)], fill=_BLACK, width=22, joint="curve")
     else:
         d.line([(128, 210), (128, 66)], fill=_BLACK, width=22)
         d.line([(68, 126), (128, 66), (188, 126)], fill=_BLACK, width=22, joint="curve")
@@ -313,6 +316,7 @@ _GLYPHS = {
     "add": _add_icon,
     "up": lambda: _arrow_icon("up"),
     "down": lambda: _arrow_icon("down"),
+    "back": lambda: _arrow_icon("left"),
     "import": _import_icon,
     "save": _save_icon,
     "remove": _remove_icon,
@@ -423,7 +427,7 @@ def load_icons(size: tuple[int, int] = (24, 24)) -> dict[str, ctk.CTkImage]:
     icons["settings"] = _make(_settings_icon(), size)
     icons["link"] = _make(_copy_icon(), size)
     for name in ("playlist", "tv", "youtube", "recent", "radio", "star", "add", "up", "down",
-                 "import", "save", "remove", "trash", "refresh", "search"):
+                 "back", "import", "save", "remove", "trash", "refresh", "search"):
         icons[name] = _make(_glyph(name), size)
     return icons
 

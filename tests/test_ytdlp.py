@@ -9,10 +9,12 @@ from aurorax.services.ytdlp import (
     StreamPrefetcher,
     YtDlpError,
     expand_youtube,
+    is_youtube_playlist_url,
     is_youtube_url,
     normalize_youtube_quality,
     resolve_youtube_stream,
     search_youtube,
+    search_youtube_playlists,
     ytdl_format_for_quality,
 )
 
@@ -55,6 +57,21 @@ def test_format_strings_respect_height_caps_and_prefer_h264():
 )
 def test_is_youtube_url(url, expected):
     assert is_youtube_url(url) is expected
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.youtube.com/playlist?list=PL123", True),
+        ("https://youtube.com/playlist?list=PL123&si=abc", True),
+        ("https://www.youtube.com/watch?v=abc&list=PL123", False),
+        ("https://www.youtube.com/playlist", False),
+        ("https://example.com/playlist?list=PL123", False),
+        ("not a url", False),
+    ],
+)
+def test_is_youtube_playlist_url(url, expected):
+    assert is_youtube_playlist_url(url) is expected
 
 
 def install_fake_ytdlp(monkeypatch, stdout="", stderr=""):
@@ -118,16 +135,6 @@ def test_search_youtube_respects_limit(monkeypatch):
     assert len(result.items) == 2  # only two usable entries exist
 
 
-def test_search_youtube_live_mode_filters_to_live(monkeypatch):
-    import json
-
-    commands = install_fake_ytdlp(monkeypatch, json.dumps(SEARCH_PAYLOAD))
-    result = search_youtube("news", mode="live", limit=5)
-    assert len(result.items) == 1
-    assert result.items[0].title == "Live Now"
-    assert commands[0][-1] == "ytsearch10:news"
-
-
 def test_search_youtube_music_mode(monkeypatch):
     import json
 
@@ -145,9 +152,6 @@ def test_search_youtube_no_results_raises(monkeypatch):
     with pytest.raises(YtDlpError, match="No YouTube videos were found"):
         search_youtube("nothing")
 
-    install_fake_ytdlp(monkeypatch, json.dumps({"entries": []}))
-    with pytest.raises(YtDlpError, match="No live YouTube streams were found"):
-        search_youtube("nothing", mode="live")
 
 
 def test_search_youtube_validates_input(monkeypatch):
@@ -339,3 +343,100 @@ def test_stream_prefetcher_skips_low_memory(monkeypatch):
         assert prefetcher.get("https://youtu.be/abc") is not None
     finally:
         prefetcher.close()
+
+
+PLAYLIST_SEARCH_PAYLOAD = {
+    "entries": [
+        {
+            "ie_key": "YoutubeTab",
+            "_type": "url",
+            "id": "PL123",
+            "title": "Morning Lo-Fi",
+            "channel": "Soul Lo Fi",
+            "url": "https://www.youtube.com/playlist?list=PL123",
+            "thumbnails": [
+                {"url": "https://i.ytimg.com/vi/a/mqdefault.jpg", "width": 320},
+                {"url": "https://i.ytimg.com/vi/a/hq720.jpg", "width": 720},
+            ],
+            "playlist_count": 54,
+        },
+        {
+            "ie_key": "YoutubeTab",
+            "_type": "url",
+            "id": "PL456",
+            "title": "Jazz Covers",
+            "channel": "Jazz Channel",
+            "url": "https://www.youtube.com/playlist?list=PL456",
+            "thumbnails": [{"url": "https://i.ytimg.com/vi/b/mqdefault.jpg", "width": 320}],
+        },
+        {"ie_key": "YoutubeTab", "_type": "url", "id": "PL123", "title": "Duplicate"},
+        {"ie_key": "YoutubeTab", "_type": "url", "id": "PLbad", "title": "[Deleted video]"},
+        {"ie_key": "YoutubeTab", "_type": "url", "title": "No id"},
+    ],
+}
+
+
+def test_search_youtube_playlists_parses_rows(monkeypatch):
+    import json
+
+    commands = install_fake_ytdlp(monkeypatch, json.dumps(PLAYLIST_SEARCH_PAYLOAD))
+    result = search_youtube_playlists("lofi", limit=5, fetch_counts=False)
+    assert result.query == "lofi"
+    assert len(commands) == 1
+    command = commands[0]
+    assert command[-1].startswith("https://www.youtube.com/results?")
+    assert "search_query=lofi" in command[-1]
+    assert "sp=EgIQAw%253D%253D" in command[-1] or "sp=EgIQAw%3D%3D" in command[-1]
+    assert "--playlist-end" in command
+
+    assert [p.title for p in result.playlists] == ["Morning Lo-Fi", "Jazz Covers"]
+    first, second = result.playlists
+    assert first.uri == "https://www.youtube.com/playlist?list=PL123"
+    assert first.channel == "Soul Lo Fi"
+    assert first.video_count == 54
+    assert first.subtitle() == "Soul Lo Fi · 54 videos"
+    assert first.logo == "https://i.ytimg.com/vi/a/mqdefault.jpg"
+    item = first.to_item()
+    assert item.uri == first.uri
+    assert item.logo == first.logo
+    assert item.group == "Soul Lo Fi · 54 videos"
+    assert second.video_count is None
+    assert second.subtitle() == "Jazz Channel · Playlist"
+
+
+def test_search_youtube_playlists_fills_missing_counts(monkeypatch):
+    import json
+
+    payload = {
+        "entries": [{
+            "ie_key": "YoutubeTab",
+            "_type": "url",
+            "id": "PL456",
+            "title": "Jazz Covers",
+            "channel": "Jazz Channel",
+            "url": "https://www.youtube.com/playlist?list=PL456",
+        }],
+    }
+    calls = []
+
+    def fake_run(command, timeout):
+        calls.append(command)
+        if "--playlist-end" in command and "1" in command and command[-1].endswith("PL456"):
+            return json.dumps({"title": "Jazz Covers", "playlist_count": 12}), ""
+        return json.dumps(payload), ""
+
+    monkeypatch.setattr(ytdlp, "ytdlp_command", lambda: ["yt-dlp"])
+    monkeypatch.setattr(ytdlp, "_run_ytdlp", fake_run)
+    result = search_youtube_playlists("jazz", limit=3)
+    assert result.playlists[0].video_count == 12
+    assert len(calls) == 2
+
+
+def test_search_youtube_playlists_errors(monkeypatch):
+    import json
+
+    with pytest.raises(YtDlpError, match="Type something"):
+        search_youtube_playlists("   ")
+    install_fake_ytdlp(monkeypatch, json.dumps({"entries": []}))
+    with pytest.raises(YtDlpError, match="No YouTube playlists were found"):
+        search_youtube_playlists("nothing", fetch_counts=False)

@@ -1146,11 +1146,17 @@ def test_mini_mode_and_queue_dialog_close_button(tmp_path, monkeypatch):
     try:
         app.update_idletasks()
         app.update()
+        app.geometry("1000x600+220+120")
+        app.update_idletasks()
+        app.update()
         before = app.geometry()
+        full_x, full_y = app.winfo_rootx(), app.winfo_rooty()
         app._toggle_mini_mode()
         app.update_idletasks()
         app.update()
         assert app._mini_mode is True
+        # Entering mini mode keeps the full window's position (clamped to screen).
+        assert (app.winfo_rootx(), app.winfo_rooty()) == (full_x, full_y)
         assert not app.header.winfo_ismapped()
         assert not app.nav.winfo_ismapped()
         assert not app.control_bar.winfo_ismapped()
@@ -1477,3 +1483,299 @@ def test_saved_light_theme_live_switch_and_settings_dialog(tmp_path, monkeypatch
         app._on_close()
         gc.unfreeze()
         theme.apply_theme("dark")
+
+
+def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import time
+    from types import SimpleNamespace
+
+    import customtkinter as ctk
+
+    from aurorax.core.models import MediaItem
+    from aurorax.services.ytdlp import (
+        YouTubePlaylist,
+        YouTubePlaylistSearchResult,
+        YouTubeResult,
+    )
+    from aurorax.ui.main_window import App
+    from aurorax.ui.popup_menu import PopupMenu
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.enable_ytdl = True
+        app.controller.set_ytdl_enabled(True)
+        app.settings.youtube_search_mode = "playlists"
+        app.settings.youtube_limit = 5
+        youtube = app._ensure_panel("YouTube")
+        app._select_section("YouTube")
+        app.update_idletasks()
+        app.update()
+        assert youtube._mode == "playlists"
+        assert youtube.mode_switch.get() == "Playlists"
+        assert youtube.btn_save_playlist.winfo_ismapped()
+        assert youtube.btn_saved.winfo_ismapped()
+
+        def wait_for(predicate):
+            for _ in range(300):
+                app.tasks._poll()
+                app.update_idletasks()
+                if predicate():
+                    return True
+                time.sleep(0.005)
+            return predicate()
+
+        first = YouTubePlaylist(
+            uri="https://www.youtube.com/playlist?list=PLone",
+            title="Morning Lo-Fi", channel="Soul Lo Fi", video_count=54,
+        )
+        second = YouTubePlaylist(
+            uri="https://www.youtube.com/playlist?list=PLtwo",
+            title="Jazz Covers", channel="Jazz Channel", video_count=12,
+        )
+        search_calls = []
+
+        def fake_search(query, limit=20):
+            search_calls.append((query, limit))
+            return YouTubePlaylistSearchResult(
+                query=query, playlists=(first, second),
+            )
+
+        monkeypatch.setattr(
+            "aurorax.ui.panels.youtube_panel.search_youtube_playlists",
+            fake_search,
+        )
+        youtube.search_entry.insert(0, "lofi")
+        youtube._search()
+        assert wait_for(lambda: len(youtube.list_view.items) == 2)
+        assert search_calls == [("lofi", 5)]
+        assert [item.title for item in youtube.list_view.items] == [
+            "Morning Lo-Fi", "Jazz Covers",
+        ]
+        assert youtube.list_view.items[0].group == "Soul Lo Fi · 54 videos"
+        assert youtube.list_view._header_group.cget("text") == "CHANNEL / VIDEOS"
+        assert app.settings.youtube_last_query == "lofi"
+
+        videos = (
+            MediaItem.from_uri(
+                "https://www.youtube.com/watch?v=vid1", "Playlist Video One",
+            ),
+            MediaItem.from_uri(
+                "https://www.youtube.com/watch?v=vid2", "Playlist Video Two",
+            ),
+        )
+        expand_calls = []
+
+        def fake_expand(uri):
+            expand_calls.append(uri)
+            return YouTubeResult(title="Morning Lo-Fi", items=videos)
+
+        monkeypatch.setattr(
+            "aurorax.ui.panels.youtube_panel.expand_youtube", fake_expand,
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.expand_youtube", fake_expand,
+        )
+
+        # Context menu on a playlist row: Copy link and Download all.
+        menus = []
+        monkeypatch.setattr(
+            PopupMenu, "show_at", lambda menu, _x, _y: menus.append(menu),
+        )
+
+        def buttons_in(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ctk.CTkButton):
+                    yield child
+                yield from buttons_in(child)
+
+        youtube.list_view.reveal_index(0)
+        youtube._toggle_saved_playlist()
+        assert app.history.is_playlist_saved(first.uri) is True
+        assert youtube.btn_save_playlist.cget("text") == "Saved"
+
+        youtube.list_view._on_right_click(
+            SimpleNamespace(x=120, y=22, x_root=20, y_root=20)
+        )
+        labels = [b.cget("text") for b in buttons_in(menus[-1])]
+        assert "Download all" in labels
+        assert "Copy link" in labels
+        next(
+            b for b in buttons_in(menus[-1]) if b.cget("text") == "Copy link"
+        ).invoke()
+        assert app.clipboard_get() == first.uri
+
+        downloaded = []
+        monkeypatch.setattr(
+            app, "_download_items", lambda items: downloaded.append(tuple(items)),
+        )
+        youtube.list_view._on_right_click(
+            SimpleNamespace(x=120, y=22, x_root=20, y_root=20)
+        )
+        next(
+            b for b in buttons_in(menus[-1]) if b.cget("text") == "Download all"
+        ).invoke()
+        assert wait_for(lambda: downloaded == [videos])
+        assert expand_calls == [first.uri]
+
+        # Add all expands the selected playlist into the working Playlist.
+        youtube._add_all()
+        playlist_panel = app._ensure_panel("Playlist")
+        assert wait_for(
+            lambda: [i.title for i in playlist_panel.list_view.items] == [
+                "Playlist Video One", "Playlist Video Two",
+            ]
+        )
+
+        # Play all opens the playlist and starts its videos from the top.
+        played = []
+        monkeypatch.setattr(
+            app.controller, "play_items", lambda items, start=0: played.append(
+                (tuple(items), start)
+            ),
+        )
+        youtube.list_view.reveal_index(0)
+        youtube._play_all()
+        assert wait_for(
+            lambda: youtube._view == "playlist"
+            and len(youtube.list_view.items) == 2
+        )
+        assert played == [(videos, 0)]
+        assert youtube.btn_back.winfo_ismapped()
+        assert "Morning Lo-Fi" in youtube.crumb_label.full_text
+        assert "Soul Lo Fi" in youtube.crumb_label.full_text
+        assert [i.title for i in youtube.list_view.items] == [
+            "Playlist Video One", "Playlist Video Two",
+        ]
+
+        youtube._back_to_playlists()
+        app.update_idletasks()
+        assert youtube._view == "results"
+        assert [i.title for i in youtube.list_view.items] == [
+            "Morning Lo-Fi", "Jazz Covers",
+        ]
+        assert not youtube.btn_back.winfo_ismapped()
+        assert not youtube.back_row.winfo_ismapped()
+
+        # Saved playlists view persists entries and opens them; back returns here.
+        youtube._show_saved_playlists()
+        app.update_idletasks()
+        assert youtube._view == "saved"
+        assert [i.title for i in youtube.list_view.items] == ["Morning Lo-Fi"]
+        youtube.list_view.reveal_index(0)
+        youtube._play_from(0)
+        assert wait_for(
+            lambda: youtube._view == "playlist"
+            and len(youtube.list_view.items) == 2
+        )
+        youtube._back_to_playlists()
+        app.update_idletasks()
+        assert youtube._view == "saved"
+        assert [i.title for i in youtube.list_view.items] == ["Morning Lo-Fi"]
+        youtube.list_view.reveal_index(0)
+        youtube._toggle_saved_playlist()
+        app.update_idletasks()
+        assert app.history.is_playlist_saved(first.uri) is False
+        assert youtube.list_view.items == ()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_youtube_remember_query_setting_clears_and_skips_saving(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.services.ytdlp import YouTubeSearchResult
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.youtube_remember_query = True
+        app.settings.youtube_last_query = "remembered query"
+        youtube = app._ensure_panel("YouTube")
+        assert youtube.search_entry.get() == "remembered query"
+
+        dlg = dialogs.SettingsDialog(app, settings=app.settings)
+        assert dlg._yt_remember_var.get() is True
+        dlg._yt_remember_var.set(False)
+        dlg._ok()
+        changes = dlg.result
+        assert changes["youtube_remember_query"] is False
+        app._apply_settings_changes(changes)
+        assert app.settings.youtube_remember_query is False
+        assert app.settings.youtube_last_query == ""
+
+        app.settings.enable_ytdl = True
+        app.controller.set_ytdl_enabled(True)
+        monkeypatch.setattr(
+            "aurorax.ui.panels.youtube_panel.search_youtube",
+            lambda query, mode="videos", limit=20: YouTubeSearchResult(
+                query=query, items=(),
+            ),
+        )
+        youtube.search_entry.delete(0, "end")
+        youtube.search_entry.insert(0, "private search")
+        youtube._search()
+        assert app.settings.youtube_last_query == ""
+        youtube._search_seq += 1  # ignore the pending mocked result
+
+        # A lazily built YouTube panel ignores and clears a stale saved query.
+        youtube.destroy()
+        app._panels.pop("YouTube", None)
+        app.settings.youtube_last_query = "stale"
+        rebuilt = app._ensure_panel("YouTube")
+        assert rebuilt.search_entry.get() == ""
+        assert app.settings.youtube_last_query == ""
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_tv_filter_placeholders_survive_initial_load(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        tv = app._ensure_panel("TV")
+        assert tv.query._placeholder_text_active is True
+        assert tv.query._entry.get() == "Channel name or tag…"
+        assert tv.country._placeholder_text_active is True
+        assert tv.country._entry.get() == "Country…"
+        # Clearing filters while empty must not erase placeholders either.
+        tv.filters.reset()
+        assert tv.query._entry.get() == "Channel name or tag…"
+        assert tv.country._entry.get() == "Country…"
+    finally:
+        app._on_close()
+        gc.unfreeze()

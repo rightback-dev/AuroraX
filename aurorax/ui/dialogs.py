@@ -401,7 +401,8 @@ class ImportPlaylistDialog(_ModalDialog):
             filetypes=[("M3U playlists", "*.m3u *.m3u8"), ("All files", "*.*")],
         )
         if path:
-            self.entry.delete(0, tk.END)
+            if self.entry.get():
+                self.entry.delete(0, tk.END)
             self.entry.insert(0, path)
 
     def _ok(self) -> None:
@@ -496,7 +497,7 @@ class SleepTimerDialog(_ModalDialog):
             self._refresh_presets()
             return
         self._choice.set(value)
-        if clear and value != "custom":
+        if clear and value != "custom" and self.custom_entry.get():
             self.custom_entry.delete(0, tk.END)
         if value == "custom":
             self.custom_entry.configure(border_color=theme.ACCENT_ALT)
@@ -539,7 +540,7 @@ class SleepTimerDialog(_ModalDialog):
 class SettingsDialog(_ModalDialog):
     """Grouped, scrollable preferences dialog; returns a dict of updated settings."""
 
-    _MODE_LABELS = {"Videos": "videos", "Music": "music", "Live": "live"}
+    _MODE_LABELS = {"Videos": "videos", "Music": "music", "Playlists": "playlists"}
     _THEME_LABELS = {"Dark": "dark", "Light": "light", "System": "system"}
     _THEME_BY_VALUE = {value: label for label, value in _THEME_LABELS.items()}
     _MODE_BY_VALUE = {value: label for label, value in _MODE_LABELS.items()}
@@ -651,7 +652,7 @@ class SettingsDialog(_ModalDialog):
         )
         self._yt_mode_var = self._choice_row(
             card, 5, "Default category",
-            "Starting YouTube tab for new searches: videos, music or live streams.",
+            "Starting YouTube tab for new searches: videos, music or playlists.",
             list(self._MODE_LABELS), self._MODE_BY_VALUE.get(settings.youtube_search_mode, "Videos"),
         )
         self._yt_quality_var = self._choice_row(
@@ -659,7 +660,12 @@ class SettingsDialog(_ModalDialog):
             "YouTube playback resolution: 360p/480p/720p/1080p, or Best. Higher needs more CPU and bandwidth.",
             list(self._QUALITY_LABELS.values()),
             self._QUALITY_LABELS.get(settings.youtube_quality, "720p"),
-            last=True,
+        )
+        self._yt_remember_var = ctk.BooleanVar(value=bool(settings.youtube_remember_query))
+        self._toggle_row(
+            card, 9, "Remember last search",
+            "Restore your last YouTube search when AuroraX starts; turn off to always start with an empty search box.",
+            self._yt_remember_var, last=True,
         )
 
         # ----------------------------------------------------------- Appearance
@@ -939,6 +945,7 @@ class SettingsDialog(_ModalDialog):
             "youtube_limit": self._yt_limit_labels.get(self._yt_limit_var.get(), 20),
             "youtube_search_mode": self._MODE_LABELS.get(self._yt_mode_var.get(), "videos"),
             "youtube_quality": self._QUALITY_BY_LABEL.get(self._yt_quality_var.get(), "720p"),
+            "youtube_remember_query": bool(self._yt_remember_var.get()),
             "playback_speed": self._speed_labels.get(self._speed_var.get(), 1.0),
             "audio_normalize": bool(self._norm_var.get()),
             "resume_playback": bool(self._resume_var.get()),

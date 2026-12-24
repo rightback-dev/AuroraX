@@ -15,9 +15,10 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from typing import Callable
-from urllib.parse import parse_qs, quote, quote_plus, urlparse
+from urllib.parse import parse_qs, quote, quote_plus, urlencode, urlparse
 
 from aurorax.config import low_memory
 from aurorax.core.formatting import format_time
@@ -78,6 +79,37 @@ class YouTubeSearchResult:
     items: tuple[MediaItem, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class YouTubePlaylist:
+    """A playlist row returned by YouTube playlist search."""
+
+    uri: str
+    title: str
+    channel: str = ""
+    video_count: int | None = None
+    logo: str | None = None
+
+    def subtitle(self) -> str:
+        parts = [self.channel] if self.channel else []
+        if self.video_count is not None and self.video_count > 0:
+            noun = "video" if self.video_count == 1 else "videos"
+            parts.append(f"{self.video_count} {noun}")
+        else:
+            parts.append("Playlist")
+        return " · ".join(parts)
+
+    def to_item(self) -> MediaItem:
+        return MediaItem.from_uri(
+            self.uri, self.title, logo=self.logo, group=self.subtitle(),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class YouTubePlaylistSearchResult:
+    query: str
+    playlists: tuple[YouTubePlaylist, ...]
+
+
 _INVALID_TITLES = frozenset({
     "[private video]", "[deleted video]", "[unavailable video]",
 })
@@ -96,6 +128,18 @@ def is_youtube_url(value: str) -> bool:
         or host == "youtube-nocookie.com"
         or host.endswith(".youtube-nocookie.com")
     )
+
+
+def is_youtube_playlist_url(value: str) -> bool:
+    """True for a YouTube playlist link (``/playlist?list=...``)."""
+    if not isinstance(value, str) or not is_youtube_url(value):
+        return False
+    try:
+        parsed = urlparse(value.strip())
+        query = parse_qs(parsed.query)
+    except ValueError:
+        return False
+    return parsed.path.rstrip("/").endswith("/playlist") and bool(query.get("list"))
 
 
 def ytdlp_executable() -> str | None:
@@ -202,6 +246,47 @@ def _thumbnail_url(entry: dict) -> str | None:
     return None
 
 
+def _playlist_thumbnail_url(entry: dict) -> str | None:
+    """Thumbnail URL for a playlist search result (never its playlist ID)."""
+    thumbnails = entry.get("thumbnails")
+    if not isinstance(thumbnails, list):
+        return None
+    candidates: list[tuple[int, str]] = []
+    for thumb in thumbnails:
+        if not isinstance(thumb, dict):
+            continue
+        url = thumb.get("url")
+        if isinstance(url, str) and url.startswith(("http://", "https://")):
+            width = thumb.get("width")
+            candidates.append((width if isinstance(width, (int, float)) else 0, url))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    for width, url in candidates:
+        if width >= 240:
+            return url
+    return candidates[-1][1]
+
+
+def _playlist_uri_from_entry(entry: dict) -> str | None:
+    raw = str(entry.get("url") or entry.get("webpage_url") or "").strip()
+    if raw and is_youtube_url(raw):
+        try:
+            query = parse_qs(urlparse(raw).query)
+        except ValueError:
+            query = {}
+        playlist_id = (query.get("list") or [""])[0].strip()
+        if not playlist_id and "/playlist" in urlparse(raw).path:
+            playlist_id = str(entry.get("id") or "").strip()
+        if playlist_id:
+            return f"https://www.youtube.com/playlist?list={quote(playlist_id, safe='')}"
+    if entry.get("ie_key") == "YoutubePlaylist" or entry.get("extractor_key") == "YoutubePlaylist":
+        playlist_id = str(entry.get("id") or entry.get("playlist_id") or "").strip()
+        if playlist_id:
+            return f"https://www.youtube.com/playlist?list={quote(playlist_id, safe='')}"
+    return None
+
+
 def _canonical_video_url(entry: dict) -> str | None:
     """Always use www.youtube.com/watch?v=ID so Music/Video links share history."""
     raw = str(entry.get("webpage_url") or entry.get("url") or "")
@@ -289,17 +374,17 @@ def search_youtube(
     limit: int = 20,
     timeout: float = 35.0,
 ) -> YouTubeSearchResult:
-    """Search YouTube directly for videos, music or live streams.
+    """Search YouTube directly for videos or music.
 
-    ``mode`` is ``"videos"`` (standard YouTube search), ``"music"`` (YouTube
-    Music search, played audio-only) or ``"live"`` (only currently-live
-    streams). Uses ``--flat-playlist`` so results arrive without resolving each
-    video's stream URLs; mpv/yt-dlp resolves the chosen item at playback time.
+    ``mode`` is ``"videos"`` (standard YouTube search) or ``"music"``
+    (YouTube Music search, played audio-only). Uses ``--flat-playlist`` so
+    results arrive without resolving each video's stream URLs; mpv/yt-dlp
+    resolves the chosen item at playback time.
     """
     query = " ".join((query or "").split())
     if not query:
         raise YtDlpError("Type something to search YouTube for.")
-    if mode not in {"videos", "music", "live"}:
+    if mode not in {"videos", "music"}:
         raise ValueError(f"unknown YouTube search mode: {mode!r}")
     base = ytdlp_command()
     if base is None:
@@ -321,8 +406,7 @@ def search_youtube(
         target = "https://music.youtube.com/search?q=" + quote_plus(query)
         command = [*common, target]
     else:
-        fetch_limit = min(50, limit * 2) if mode == "live" else limit
-        command = [*common, f"ytsearch{fetch_limit}:{query}"]
+        command = [*common, f"ytsearch{limit}:{query}"]
     stdout, stderr = _run_ytdlp(command, timeout)
     payload = _parse_json_payload(stdout, stderr, "YouTube returned no search data.")
 
@@ -340,8 +424,6 @@ def search_youtube(
             continue
         live_status = str(entry.get("live_status") or "")
         if live_status == "is_upcoming":
-            continue
-        if mode == "live" and live_status != "is_live":
             continue
         title = _entry_title(entry)
         if not title:
@@ -376,11 +458,145 @@ def search_youtube(
         fallback = {
             "videos": f"No YouTube videos were found for “{query}”.",
             "music": f"No songs were found on YouTube Music for “{query}”.",
-            "live": f"No live YouTube streams were found for “{query}”.",
         }[mode]
         message = _error_message(stderr, fallback) if stderr.strip() else fallback
         raise YtDlpError(message)
     return YouTubeSearchResult(query=query, items=tuple(items))
+
+
+def _coerce_count(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return max(0, value)
+    if isinstance(value, float) and value.is_integer():
+        return max(0, int(value))
+    if isinstance(value, str):
+        digits = "".join(ch for ch in value if ch.isdigit())
+        if digits:
+            try:
+                return int(digits)
+            except ValueError:
+                return None
+    return None
+
+
+def _fetch_playlist_count(uri: str, base: list[str], timeout: float) -> int | None:
+    """Best-effort playlist length lookup for one search result."""
+    command = [
+        *base,
+        "--flat-playlist",
+        "--playlist-end", "1",
+        "--dump-single-json",
+        "--no-warnings",
+        "--ignore-errors",
+        "--skip-download",
+        "--no-progress",
+        "--socket-timeout", "10",
+        uri,
+    ]
+    try:
+        stdout, stderr = _run_ytdlp(command, min(max(timeout, 5.0), 15.0))
+        payload = _parse_json_payload(stdout, stderr, "")
+    except Exception:  # noqa: BLE001 - count is decoration, never fail the search
+        return None
+    return _coerce_count(payload.get("playlist_count"))
+
+
+def search_youtube_playlists(
+    query: str,
+    *,
+    limit: int = 20,
+    timeout: float = 35.0,
+    fetch_counts: bool = True,
+    count_workers: int = 6,
+) -> YouTubePlaylistSearchResult:
+    """Search YouTube for playlists (title, channel, thumbnail and length).
+
+    YouTube's playlist search results omit the video count from yt-dlp's flat
+    metadata, so each missing count is filled in with a lightweight parallel
+    playlist lookup. A failed count lookup leaves the playlist usable.
+    """
+    query = " ".join((query or "").split())
+    if not query:
+        raise YtDlpError("Type something to search YouTube for.")
+    base = ytdlp_command()
+    if base is None:
+        raise YtDlpError(
+            "yt-dlp was not found. Install yt-dlp to search and play YouTube."
+        )
+    limit = max(1, min(_SEARCH_LIMIT_MAX, int(limit)))
+    target = "https://www.youtube.com/results?" + urlencode({
+        "search_query": query,
+        "sp": "EgIQAw%3D%3D",  # YouTube search filter: Playlists
+    })
+    command = [
+        *base,
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        "--ignore-errors",
+        "--skip-download",
+        "--no-progress",
+        "--socket-timeout", "15",
+        "--playlist-end", str(limit),
+        target,
+    ]
+    stdout, stderr = _run_ytdlp(command, timeout)
+    payload = _parse_json_payload(stdout, stderr, "YouTube returned no playlist search data.")
+
+    raw_entries = payload.get("entries")
+    entries = raw_entries if isinstance(raw_entries, list) else [payload]
+    playlists: list[YouTubePlaylist] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        extractor = entry.get("ie_key") or entry.get("extractor_key")
+        if extractor not in (None, "Youtube", "YoutubeTab", "YoutubePlaylist"):
+            continue
+        if entry.get("_type") not in (None, "url"):
+            continue
+        title = _entry_title(entry)
+        uri = _playlist_uri_from_entry(entry) if title else None
+        if not title or not uri or uri in seen:
+            continue
+        seen.add(uri)
+        channel = str(entry.get("channel") or entry.get("uploader") or "").strip()
+        count = _coerce_count(
+            entry.get("playlist_count", entry.get("video_count", entry.get("count")))
+        )
+        playlists.append(YouTubePlaylist(
+            uri=uri, title=title, channel=channel, video_count=count,
+            logo=_playlist_thumbnail_url(entry),
+        ))
+        if len(playlists) >= limit:
+            break
+
+    if fetch_counts:
+        missing = [index for index, item in enumerate(playlists) if item.video_count is None]
+        if missing:
+            workers = max(1, min(int(count_workers or 1), len(missing)))
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="aurorax-playlist-count") as pool:
+                futures = {
+                    index: pool.submit(
+                        _fetch_playlist_count, playlists[index].uri, base, timeout,
+                    )
+                    for index in missing
+                }
+                for index, future in futures.items():
+                    try:
+                        count = future.result()
+                    except Exception:  # noqa: BLE001 - enrichment is best-effort
+                        count = None
+                    if count is not None:
+                        playlists[index] = replace(playlists[index], video_count=count)
+
+    if not playlists:
+        fallback = f"No YouTube playlists were found for “{query}”."
+        message = _error_message(stderr, fallback) if stderr.strip() else fallback
+        raise YtDlpError(message)
+    return YouTubePlaylistSearchResult(query=query, playlists=tuple(playlists))
 
 
 # ------------------------------------------------------- direct stream lookup

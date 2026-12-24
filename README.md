@@ -15,10 +15,11 @@
 A lightweight, cross-platform media player for local audio/video, playlists,
 and IPTV / internet radio streams (M3U / M3U8), all in one small app.
 
-![AuroraX YouTube tab with results, result count and quality controls](docs/screenshots/youtube.png)
+![AuroraX YouTube Playlists tab with playlist results and saved playlists](docs/screenshots/youtube.png)
 
-*AuroraX in its dark theme, with sample YouTube results, the 1–100 result
-stepper and the quality selector. Screenshots use demo data.*
+*AuroraX in its dark theme, browsing YouTube playlists with thumbnails,
+channel names, video counts, the 1–100 result stepper and the quality
+selector. Screenshots use demo data.*
 
 ## Features
 - Clean three-column workspace: a grouped navigation sidebar (collapses to a
@@ -32,10 +33,12 @@ stepper and the quality selector. Screenshots use demo data.*
   playlist, last played item and local resume position are restored on restart
 - **Add to Playlist** and **Star** buttons on the Radio, TV and YouTube tabs
   (and in other lists), working on the whole multi-selection, plus a themed
-  right-click context menu with Add to Playlist, Star, Save for Later and Remove
+  right-click context menu with Add to Playlist, Star, Save for Later, Copy
+  link, Download and Remove
 - **Mini player** (**Mini** button or `Ctrl+Shift+M`): shrink AuroraX to a
-  340×230 always-on-top window at the side of the screen with a compact
-  transport bar, so you can keep watching while you work
+  340×230 always-on-top window at the full window's current position (clamped
+  to the screen) with a compact transport bar, so you can keep watching while
+  you work; exiting restores the previous window geometry
 - **Up Next** queue view (**Queue** button in the header or `Q`): see upcoming
   items, jump to one, move or remove queue entries
 - **Watch Later** tab for saved stream/playlist links (right-click → *Save for
@@ -60,11 +63,16 @@ stepper and the quality selector. Screenshots use demo data.*
   ICY metadata, cached XMLTV EPG guides and station metadata for RTL 102.5,
   Radio Italia and Radio Bruno; the Radio tab also lets you sort stations by
   Popular, Most votes, Bitrate or Name
-- A **YouTube** tab for videos, music and live streams, with a configurable
+- A **YouTube** tab for videos, music and **Playlists**, with a configurable
   result count per search (1–100), selectable video quality
   (360p / 480p / 720p / 1080p / Best) that can be changed while watching, and
-  a remembered last search query (powered by `yt-dlp`, installed with the
-  requirements)
+  an optional remembered last search query (powered by `yt-dlp`, installed
+  with the requirements). Playlist results show thumbnail, title, channel and
+  video count; open one to drill into its videos in the same list with a
+  **← Playlists** back button and breadcrumb. Playlists can be saved from the
+  **Save** button, reopened from **Saved playlists** across restarts, played or
+  added in full, and right-clicked → **Download all**; right-click **Copy link**
+  is available on every list row
 - **Resume playback** for local files and YouTube videos: your position is
   saved automatically and restored when you play the item again, with a
   `4:55 / 23:40` badge in the Recent tab and a right-click *Start from
@@ -88,9 +96,9 @@ stepper and the quality selector. Screenshots use demo data.*
   (`1×` cycles 0.75×–2×), optional audio normalization (`dynaudnorm`), sleep
   timer, copy-link button, player full screen with mouse-activated auto-hiding
   controls and cursor (F11)
-- Settings (volume, last folder, YouTube query/mode/quality, radio sort,
-  playback speed, audio normalization, resume playback, download folder and
-  quality mode, window size, ...)
+- Settings (volume, last folder, YouTube query/mode/quality and whether the
+  last search is remembered, radio sort, playback speed, audio normalization,
+  resume playback, download folder and quality mode, window size, ...)
   persisted between runs
 
 ### Keyboard & mouse shortcuts
@@ -105,7 +113,7 @@ stepper and the quality selector. Screenshots use demo data.*
 | `Ctrl / Shift + Click` | Toggle / range-select multiple rows |
 | `Enter`, `Double-click` | Play selected item |
 | `Delete`, `S`, `A` | Remove, star, or add selected row(s) to Playlist |
-| Right-click | Context menu (Add, Star, Save for Later, Download video, Remove) |
+| Right-click | Context menu (Add, Star, Save for Later, Copy link, Download video / Download all, Remove) |
 | `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist or Favorites |
 | `Q` | Open the Up Next queue |
 | `Ctrl+Shift+M` | Toggle the mini player |

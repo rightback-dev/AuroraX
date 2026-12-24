@@ -1,19 +1,23 @@
-"""YouTube search & browsing: videos, music and live streams in one place."""
+"""YouTube search & browsing: videos, music and playlists in one place."""
 from __future__ import annotations
 
 import logging
 import tkinter as tk
+from dataclasses import replace
 
 import customtkinter as ctk
 
+from aurorax.core.models import MediaItem
 from aurorax.services.controller import PlayerController
 from aurorax.services.logos import LogoService
 from aurorax.services.ytdlp import (
     YtDlpError,
     expand_youtube,
+    is_youtube_playlist_url,
     is_youtube_url,
     normalize_youtube_quality,
     search_youtube,
+    search_youtube_playlists,
     ytdlp_command,
 )
 from aurorax.storage.history import HistoryStore
@@ -23,11 +27,11 @@ from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
 from aurorax.ui.panels import add_selected_to_favorites, add_selected_to_playlist
 from aurorax.ui.tasks import TaskRunner
-from aurorax.ui.widgets import Tooltip, styled_entry, tool_button
+from aurorax.ui.widgets import ElidedLabel, Tooltip, styled_entry, tool_button
 
 log = logging.getLogger(__name__)
 
-_MODE_BY_LABEL = {"Videos": "videos", "Music": "music", "Live": "live"}
+_MODE_BY_LABEL = {"Videos": "videos", "Music": "music", "Playlists": "playlists"}
 _LABEL_BY_MODE = {value: label for label, value in _MODE_BY_LABEL.items()}
 _QUALITY_BY_LABEL = {
     "360p": "360p", "480p": "480p", "720p": "720p", "1080p": "1080p", "Best": "best",
@@ -51,6 +55,7 @@ class YouTubePanel(ctk.CTkFrame):
         *,
         on_add_to_playlist=None,
         on_enable_ytdl=None,
+        on_saved_changed=None,
         icons: dict | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
@@ -61,14 +66,22 @@ class YouTubePanel(ctk.CTkFrame):
         self._logos = logos
         self._on_add_to_playlist = on_add_to_playlist
         self._on_enable_ytdl = on_enable_ytdl
+        self._on_saved_changed = on_saved_changed
         self._icons = icons or get_icons()
         self._mode = settings.youtube_search_mode if settings.youtube_search_mode in _MODE_BY_LABEL.values() else "videos"
         self._limit = self._clamp_limit(getattr(settings, "youtube_limit", 20))
         self._quality = normalize_youtube_quality(getattr(settings, "youtube_quality", None))
         self._search_seq = 0
         self._ytdl_available = ytdlp_command() is not None
+        # View state: "results" (search/video list), "saved" (saved playlists)
+        # or "playlist" (drilled into one playlist's videos).
+        self._view = "results"
+        self._current_playlist: MediaItem | None = None
+        self._drill_return_view = "results"
+        self._drill_return_items: tuple[MediaItem, ...] = ()
+        self._drill_return_status = ""
 
-        self.grid_rowconfigure(5, weight=1)
+        self.grid_rowconfigure(8, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
         # Row 0: search box (also accepts a pasted YouTube video/playlist URL).
@@ -83,7 +96,11 @@ class YouTubePanel(ctk.CTkFrame):
         self.search_entry.bind("<Return>", lambda _e: self._search())
         self.search_entry.bind("<KP_Enter>", lambda _e: self._search())
         self.search_entry.bind("<Escape>", self._on_escape)
-        restored_query = str(getattr(settings, "youtube_last_query", "") or "").strip()
+        restored_query = ""
+        if getattr(settings, "youtube_remember_query", True):
+            restored_query = str(getattr(settings, "youtube_last_query", "") or "").strip()
+        elif getattr(settings, "youtube_last_query", ""):
+            settings.youtube_last_query = ""
         if restored_query:
             self.search_entry.insert(0, restored_query)
         self.btn_search = tool_button(
@@ -102,8 +119,7 @@ class YouTubePanel(ctk.CTkFrame):
         Tooltip(self.btn_clear, "Clear search and results")
 
         # Row 1: search mode. The segmented control gets its own full-width
-        # row so "Videos / Music / Live" is never clipped; "Play all" is the
-        # only thing beside it.
+        # row so "Videos / Music / Playlists" is never clipped at 372 px.
         controls = ctk.CTkFrame(self, fg_color="transparent")
         controls.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
         controls.grid_columnconfigure(0, weight=1)
@@ -117,30 +133,34 @@ class YouTubePanel(ctk.CTkFrame):
             text_color=theme.TEXT, text_color_disabled=theme.TEXT_DIM,
         )
         self.mode_switch.set(_LABEL_BY_MODE[self._mode])
-        self.mode_switch.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.mode_switch.grid(row=0, column=0, sticky="ew")
+
+        # Row 2: playback / playlist batch actions.
+        playback_actions = ctk.CTkFrame(self, fg_color="transparent")
+        playback_actions.grid(row=2, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
         self.btn_play_all = tool_button(
-            controls, self._icons, label="Play all", icon="play",
+            playback_actions, self._icons, label="Play all", icon="play",
             command=self._play_all, kind="soft",
             tooltip_text="Play every result from the top", height=32,
         )
-        self.btn_play_all.grid(row=0, column=1)
+        self.btn_play_all.grid(row=0, column=0)
         self.btn_add_one = tool_button(
-            controls, self._icons, label="", icon="add",
+            playback_actions, self._icons, label="", icon="add",
             command=self._add_selected, kind="secondary",
-            tooltip_text="Add selected video(s) to Playlist", width=32, height=32,
+            tooltip_text="Add selected item(s) to Playlist", width=32, height=32,
         )
-        self.btn_add_one.grid(row=0, column=2, padx=(4, 0))
+        self.btn_add_one.grid(row=0, column=1, padx=(4, 0))
         self.btn_star = tool_button(
-            controls, self._icons, label="", icon="star",
+            playback_actions, self._icons, label="", icon="star",
             command=self._star_selected, kind="secondary",
-            tooltip_text="Add selected video(s) to Favorites", width=32, height=32,
+            tooltip_text="Add selected item(s) to Favorites", width=32, height=32,
         )
-        self.btn_star.grid(row=0, column=3, padx=(4, 0))
+        self.btn_star.grid(row=0, column=2, padx=(4, 0))
 
-        # Row 2: result quantity stepper on the left, actions on the right.
+        # Row 3: result quantity stepper on the left, actions on the right.
         # The spacer column keeps both groups tidy at any panel width.
         actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.grid(row=2, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
+        actions.grid(row=3, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
         actions.grid_columnconfigure(4, weight=1)
         ctk.CTkLabel(
             actions, text="Results", anchor="w", font=theme.font(10, "bold"),
@@ -190,10 +210,25 @@ class YouTubePanel(ctk.CTkFrame):
             tooltip_text="Refresh current YouTube search", width=32, height=30,
         )
         self.btn_refresh.grid(row=0, column=7)
+        # Row 4: playlist-only save toggle and saved-playlists view button.
+        self.playlist_row = ctk.CTkFrame(self, fg_color="transparent")
+        self.playlist_row.grid(row=4, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
+        self.btn_save_playlist = tool_button(
+            self.playlist_row, self._icons, label="Save", icon="save",
+            command=self._toggle_saved_playlist, kind="soft",
+            tooltip_text="Save or remove the selected playlist", height=30,
+        )
+        self.btn_save_playlist.grid(row=0, column=0, sticky="w")
+        self.btn_saved = tool_button(
+            self.playlist_row, self._icons, label="Saved playlists", icon="playlist",
+            command=self._show_saved_playlists, kind="secondary",
+            tooltip_text="Show saved YouTube playlists", height=30,
+        )
+        self.btn_saved.grid(row=0, column=1, padx=(6, 0), sticky="w")
 
-        # Row 3: playback quality for YouTube videos.
+        # Row 5: playback quality for YouTube videos.
         quality_row = ctk.CTkFrame(self, fg_color="transparent")
-        quality_row.grid(row=3, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
+        quality_row.grid(row=5, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
         quality_row.grid_columnconfigure(1, weight=1)
         quality_label = ctk.CTkLabel(
             quality_row, text="Quality", anchor="w", font=theme.font(10, "bold"),
@@ -212,14 +247,31 @@ class YouTubePanel(ctk.CTkFrame):
         self.quality_switch.set(_LABEL_BY_QUALITY[self._quality])
         self.quality_switch.grid(row=0, column=1, sticky="ew")
 
-        # Row 4: status line.
+        # Row 6: status line.
         self.status_label = ctk.CTkLabel(
             self, text="", anchor="w", text_color=theme.TEXT_DIM,
             font=theme.font(10), height=18,
         )
-        self.status_label.grid(row=4, column=0, sticky="ew", padx=12, pady=(0, 4))
+        self.status_label.grid(row=6, column=0, sticky="ew", padx=12, pady=(0, 4))
 
-        # Row 5: results list (reuses the shared logo/favourite list).
+        # Row 7: back button + breadcrumb while browsing one playlist.
+        self.back_row = ctk.CTkFrame(self, fg_color="transparent")
+        self.back_row.grid(row=7, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
+        self.back_row.grid_columnconfigure(1, weight=1)
+        self.btn_back = tool_button(
+            self.back_row, self._icons, label="Playlists", icon="back",
+            command=self._back_to_playlists, kind="soft",
+            tooltip_text="Back to playlists", height=28,
+        )
+        self.btn_back.grid(row=0, column=0, sticky="w")
+        self.crumb_label = ElidedLabel(
+            self.back_row, text="", anchor="w", font=theme.font(11, "bold"),
+            text_color=theme.TEXT, height=26,
+        )
+        self.crumb_label.grid(row=0, column=1, sticky="ew", padx=(8, 4))
+        self.back_row.grid_remove()
+
+        # Row 8: results list (reuses the shared logo/favourite list).
         self.list_view = MediaListView(
             self, self._play_from,
             empty_text="Search YouTube or paste a link.",
@@ -227,12 +279,17 @@ class YouTubePanel(ctk.CTkFrame):
             group_min_x=250, group_fraction=0.66,
             group_header="CHANNEL / LENGTH", show_header_count=False,
         )
-        self.list_view.grid(row=5, column=0, sticky="nsew")
+        self.list_view.grid(row=8, column=0, sticky="nsew")
+        self.list_view.on_selection_changed = self._on_list_selection
 
         self._set_results(())
+        self._update_mode_controls()
+        if self._mode == "playlists":
+            self._show_saved_playlists(clear_query=False, update_status=True)
+        else:
+            self._set_status(self._default_status())
         controller.subscribe(self._sync_playing_row)
         self.bind("<Destroy>", self._on_destroy, add="+")
-        self._set_status(self._default_status())
 
     # ------------------------------------------------------------- public API
     def focus_search(self) -> None:
@@ -243,13 +300,11 @@ class YouTubePanel(ctk.CTkFrame):
         """Adopt defaults changed in Settings (category, limit and quality)."""
         if settings is not None:
             self._settings = settings
+        if not getattr(self._settings, "youtube_remember_query", True):
+            self._settings.youtube_last_query = ""
         mode = self._settings.youtube_search_mode
         if mode in _MODE_BY_LABEL.values() and mode != self._mode:
-            self._mode = mode
-            try:
-                self.mode_switch.set(_LABEL_BY_MODE[mode])
-            except tk.TclError:
-                pass
+            self._apply_mode(mode, persist=False)
         limit = self._clamp_limit(getattr(self._settings, "youtube_limit", self._limit))
         if limit != self._limit:
             self._limit = limit
@@ -270,8 +325,26 @@ class YouTubePanel(ctk.CTkFrame):
         except tk.TclError:
             pass
 
+    def refresh_saved(self) -> None:
+        """Re-read saved playlists (e.g. after Watch Later removed one)."""
+        if self._mode == "playlists" and self._view == "saved":
+            self._show_saved_playlists(clear_query=False, update_status=True)
+        else:
+            self._update_save_button()
+
     def _play_from(self, index: int) -> None:
-        self._c.play_items(self.list_view.items, start=index)
+        items = self.list_view.items
+        if not (0 <= index < len(items)):
+            return
+        item = items[index]
+        if (
+            self._mode == "playlists"
+            and self._view != "playlist"
+            and is_youtube_playlist_url(item.uri)
+        ):
+            self._open_playlist(item)
+            return
+        self._c.play_items(items, start=index)
 
     def _sync_playing_row(self) -> None:
         self.list_view.set_current_item(self._c.current)
@@ -283,6 +356,12 @@ class YouTubePanel(ctk.CTkFrame):
         except tk.TclError:
             pass
 
+    def _set_empty_text(self, text: str) -> None:
+        self.list_view.set_empty_text(text)
+
+    def _set_group_header(self, text: str) -> None:
+        self.list_view.set_group_header(text)
+
     def _set_actions_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
         try:
@@ -293,6 +372,7 @@ class YouTubePanel(ctk.CTkFrame):
             self.btn_refresh.configure(state="normal" if self.search_entry.get().strip() else state)
         except tk.TclError:
             pass
+        self._update_save_button(enabled)
 
     def _set_results(self, items) -> None:
         self.list_view.set_items(items)
@@ -303,10 +383,88 @@ class YouTubePanel(ctk.CTkFrame):
             return "yt-dlp was not found — install it with: pip install yt-dlp"
         if not self._settings.enable_ytdl:
             return "YouTube support is off — search to turn it on."
+        if self._mode == "playlists":
+            return ""
         return ""
 
+    def _saved_youtube_playlists(self) -> tuple[MediaItem, ...]:
+        try:
+            saved = self._history.saved_playlists()
+        except Exception:  # noqa: BLE001 - a broken DB must not break the panel
+            log.debug("could not read saved playlists", exc_info=True)
+            return ()
+        return tuple(item for item in saved if is_youtube_playlist_url(item.uri))
+
+    def _playlist_target(self) -> MediaItem | None:
+        """Playlist row relevant to Save / Play all / Add all in playlists view."""
+        if self._mode != "playlists":
+            return None
+        if self._view == "playlist":
+            return self._current_playlist
+        for item in self.list_view.selected_items():
+            if is_youtube_playlist_url(item.uri):
+                return item
+        for item in self.list_view.items:
+            if is_youtube_playlist_url(item.uri):
+                return item
+        return None
+
+    def _update_save_button(self, enabled: bool | None = None) -> None:
+        if not hasattr(self, "btn_save_playlist"):
+            return
+        target = self._playlist_target()
+        has_items = bool(self.list_view.items) if hasattr(self, "list_view") else False
+        if enabled is None:
+            enabled = has_items
+        if self._mode != "playlists" or not enabled or target is None:
+            label, state = "Save", "disabled"
+        else:
+            try:
+                saved = self._history.is_playlist_saved(target.uri)
+            except Exception:  # noqa: BLE001
+                saved = False
+            label, state = ("Saved" if saved else "Save"), "normal"
+        try:
+            self.btn_save_playlist.configure(text=label, state=state)
+        except tk.TclError:
+            pass
+
+    def _on_list_selection(self) -> None:
+        self._update_save_button()
+
+    def _update_mode_controls(self) -> None:
+        show_playlists = self._mode == "playlists"
+        try:
+            if show_playlists:
+                self.playlist_row.grid()
+            else:
+                self.playlist_row.grid_remove()
+        except tk.TclError:
+            pass
+        self._update_save_button()
+
+    def _update_back_bar(self) -> None:
+        if self._view == "playlist" and self._current_playlist is not None:
+            title = self._current_playlist.title or "Playlist"
+            group = self._current_playlist.group or ""
+            self.crumb_label.set_text(f"{title} · {group}" if group else title)
+            try:
+                self.back_row.grid()
+            except tk.TclError:
+                pass
+        else:
+            self.crumb_label.set_text("")
+            try:
+                self.back_row.grid_remove()
+            except tk.TclError:
+                pass
+
     def _on_escape(self, _event=None):
-        if self.search_entry.get().strip() or self.list_view.items:
+        if (
+            self.search_entry.get().strip()
+            or (self._view == "playlist" and self.list_view.items)
+            or (self._view == "results" and self.list_view.items)
+        ):
             self._clear()
         else:
             try:
@@ -315,12 +473,29 @@ class YouTubePanel(ctk.CTkFrame):
                 pass
         return "break"
 
+    def _clear_search_entry(self) -> None:
+        # Deleting while CTkEntry only shows its placeholder would wipe the
+        # placeholder itself; get() returns "" in that state.
+        try:
+            if self.search_entry.get():
+                self.search_entry.delete(0, "end")
+        except tk.TclError:
+            pass
+
     def _clear(self) -> None:
         self._search_seq += 1  # ignore any in-flight search result
-        self.search_entry.delete(0, "end")
+        self._clear_search_entry()
         self._settings.youtube_last_query = ""
-        self._set_results(())
-        self._set_status(self._default_status())
+        self._current_playlist = None
+        self._view = "results"
+        self._update_back_bar()
+        if self._mode == "playlists":
+            self._show_saved_playlists(clear_query=False, update_status=True)
+        else:
+            self._set_empty_text("Search YouTube or paste a link.")
+            self._set_group_header("CHANNEL / LENGTH")
+            self._set_results(())
+            self._set_status(self._default_status())
         self.search_entry.focus_set()
 
     @staticmethod
@@ -379,15 +554,40 @@ class YouTubePanel(ctk.CTkFrame):
 
     def _on_mode_change(self, value: str) -> None:
         mode = _MODE_BY_LABEL.get(value, "videos")
-        if mode == self._mode:
+        self._apply_mode(mode, persist=True)
+
+    def _apply_mode(self, mode: str, *, persist: bool) -> None:
+        if mode not in _MODE_BY_LABEL.values() or mode == self._mode:
+            self._update_mode_controls()
             return
         self._mode = mode
-        self._settings.youtube_search_mode = mode
+        if persist:
+            self._settings.youtube_search_mode = mode
+        try:
+            self.mode_switch.set(_LABEL_BY_MODE[mode])
+        except tk.TclError:
+            pass
+        self._search_seq += 1
+        self._current_playlist = None
+        self._view = "results"
+        self._update_back_bar()
+        self._update_mode_controls()
         query = self.search_entry.get().strip()
-        if query and not is_youtube_url(query):
-            self._search()
-        elif not query:
-            self._set_status(self._default_status())
+        if mode == "playlists":
+            self._set_empty_text("Search YouTube for playlists, or paste a playlist link.")
+            self._set_group_header("CHANNEL / VIDEOS")
+            if query and not is_youtube_url(query):
+                self._search()
+            else:
+                self._show_saved_playlists(clear_query=False, update_status=True)
+        else:
+            self._set_empty_text("Search YouTube or paste a link.")
+            self._set_group_header("CHANNEL / LENGTH")
+            if query and not is_youtube_url(query):
+                self._search()
+            else:
+                self._set_results(())
+                self._set_status(self._default_status())
 
     def _ensure_ytdl_enabled(self) -> bool:
         if ytdlp_command() is None:
@@ -430,16 +630,38 @@ class YouTubePanel(ctk.CTkFrame):
             self._set_status("Type something to search for, or paste a YouTube link.")
             self.search_entry.focus_set()
             return
-        self._settings.youtube_last_query = query[:200]
+        if getattr(self._settings, "youtube_remember_query", True):
+            self._settings.youtube_last_query = query[:200]
+        else:
+            self._settings.youtube_last_query = ""
         if is_youtube_url(query):
+            if is_youtube_playlist_url(query) and self._mode == "playlists":
+                item = MediaItem.from_uri(query, title="YouTube playlist")
+                self._open_playlist(item, from_url=True)
+                return
+            self._exit_drill_state()
             self._load_url(query)
             return
         if not self._ensure_ytdl_enabled():
             return
+        self._exit_drill_state()
+        self._view = "results"
         self._search_seq += 1
         seq = self._search_seq
         mode = self._mode
         self._set_results(())
+        if mode == "playlists":
+            self._set_empty_text("Search YouTube for playlists, or paste a playlist link.")
+            self._set_group_header("CHANNEL / VIDEOS")
+            self._set_status("Searching YouTube · Playlists…")
+            self._tasks.submit(
+                lambda: search_youtube_playlists(query, limit=self._limit),
+                lambda result: self._on_playlist_search_loaded(result, seq),
+                lambda exc: self._on_search_failed(exc, seq),
+            )
+            return
+        self._set_empty_text("Search YouTube or paste a link.")
+        self._set_group_header("CHANNEL / LENGTH")
         self._set_status(f"Searching YouTube · {_LABEL_BY_MODE[mode]}…")
         self._tasks.submit(
             lambda: search_youtube(query, mode=mode, limit=self._limit),
@@ -450,6 +672,10 @@ class YouTubePanel(ctk.CTkFrame):
     def _load_url(self, url: str) -> None:
         if not self._ensure_ytdl_enabled():
             return
+        self._view = "results"
+        self._current_playlist = None
+        self._update_back_bar()
+        self._update_mode_controls()
         self._search_seq += 1
         seq = self._search_seq
         self._set_results(())
@@ -480,6 +706,8 @@ class YouTubePanel(ctk.CTkFrame):
         query = self.search_entry.get().strip()
         if query:
             self._search()
+        elif self._mode == "playlists":
+            self._show_saved_playlists(clear_query=False, update_status=True)
         else:
             self._set_status(self._default_status())
 
@@ -487,8 +715,16 @@ class YouTubePanel(ctk.CTkFrame):
         items = self.list_view.items
         if not items:
             return
+        if self._mode == "playlists" and self._view != "playlist":
+            target = self._playlist_target()
+            if target is not None:
+                self._open_playlist(target, autoplay=True)
+            return
         self._c.play_items(items, start=0)
-        self._set_status(f"Playing {len(items)} YouTube result(s).")
+        if self._mode == "playlists" and self._view == "playlist":
+            self._set_status(f"Playing {len(items)} video(s) from the playlist.")
+        else:
+            self._set_status(f"Playing {len(items)} YouTube result(s).")
 
     def _add_selected(self) -> None:
         add_selected_to_playlist(self)
@@ -496,8 +732,7 @@ class YouTubePanel(ctk.CTkFrame):
     def _star_selected(self) -> None:
         add_selected_to_favorites(self)
 
-    def _add_all(self) -> None:
-        items = self.list_view.items
+    def _add_items_to_playlist(self, items, label: str | None = None) -> None:
         if not items or not callable(self._on_add_to_playlist):
             return
         try:
@@ -507,7 +742,203 @@ class YouTubePanel(ctk.CTkFrame):
             dialogs.show_error(self, "Add to Playlist", f"Could not update the playlist: {exc}")
             return
         count = len(items) if added is None else int(added)
-        self._set_status(f"Added {count} item(s) to Playlist.")
+        if label:
+            self._set_status(f"Added {count} item(s) from “{_elide(label)}” to Playlist.")
+        else:
+            self._set_status(f"Added {count} item(s) to Playlist.")
+
+    def _add_all(self) -> None:
+        items = self.list_view.items
+        if not items or not callable(self._on_add_to_playlist):
+            return
+        if self._mode == "playlists" and self._view != "playlist":
+            target = self._playlist_target()
+            if target is not None:
+                self._expand_playlist_in_background(target, action="add")
+            return
+        self._add_items_to_playlist(items)
+
+    # ---------------------------------------------------------- saved playlists
+    def _show_saved_playlists(self, *, clear_query: bool = True, update_status: bool = True) -> None:
+        """Switch the list to saved YouTube playlists (persisted in SQLite)."""
+        self._search_seq += 1
+        if self._mode != "playlists":
+            self._mode = "playlists"
+            try:
+                self.mode_switch.set(_LABEL_BY_MODE["playlists"])
+            except tk.TclError:
+                pass
+            self._update_mode_controls()
+        if clear_query:
+            self._clear_search_entry()
+            self._settings.youtube_last_query = ""
+        self._view = "saved"
+        self._current_playlist = None
+        self._update_back_bar()
+        self._set_empty_text("No saved playlists yet — search YouTube for playlists, then press Save.")
+        self._set_group_header("CHANNEL / VIDEOS")
+        saved = self._saved_youtube_playlists()
+        self._set_results(saved)
+        if update_status:
+            if saved:
+                noun = "playlist" if len(saved) == 1 else "playlists"
+                self._set_status(f"{len(saved)} saved {noun} · double-click to open")
+            else:
+                self._set_status(
+                    "No saved playlists yet — search YouTube for playlists and press Save."
+                    if self._settings.enable_ytdl or not self._ytdl_available
+                    else self._default_status()
+                )
+        self._update_save_button()
+
+    def _toggle_saved_playlist(self) -> None:
+        target = self._playlist_target()
+        if target is None:
+            return
+        try:
+            saving = not self._history.is_playlist_saved(target.uri)
+            self._history.set_playlist_saved(target, on=saving)
+        except Exception as exc:  # noqa: BLE001 - report instead of crashing
+            log.exception("could not update saved playlists")
+            dialogs.show_error(self, "Saved Playlists", f"Could not update saved playlists: {exc}")
+            return
+        if callable(self._on_saved_changed):
+            try:
+                self._on_saved_changed()
+            except Exception:  # noqa: BLE001
+                log.debug("saved playlists callback failed", exc_info=True)
+        if self._view == "saved" and not saving:
+            self._show_saved_playlists(clear_query=False, update_status=False)
+            self._set_status(f"Removed from saved playlists: {_elide(target.title)}")
+        else:
+            self._set_status(
+                f"Saved playlist: {_elide(target.title)}" if saving
+                else f"Removed from saved playlists: {_elide(target.title)}"
+            )
+        self._update_save_button()
+
+    # ---------------------------------------------------------- playlist drill
+    def _exit_drill_state(self) -> None:
+        self._view = "results"
+        self._current_playlist = None
+        self._update_back_bar()
+
+    def _open_playlist(
+        self, playlist_item: MediaItem, *, autoplay: bool = False, from_url: bool = False,
+    ) -> None:
+        if not self._ensure_ytdl_enabled():
+            return
+        if self._view != "playlist":
+            self._drill_return_view = self._view
+            self._drill_return_items = tuple(self.list_view.items)
+            try:
+                self._drill_return_status = self.status_label.cget("text")
+            except tk.TclError:
+                self._drill_return_status = ""
+        self._search_seq += 1
+        seq = self._search_seq
+        self._view = "playlist"
+        self._current_playlist = playlist_item
+        self._update_back_bar()
+        self._set_empty_text("This playlist has no playable videos.")
+        self._set_group_header("CHANNEL / DETAILS")
+        self._set_results(())
+        self._update_save_button(False)
+        self._set_status(f"Loading playlist · {_elide(playlist_item.title)}…")
+        self._tasks.submit(
+            lambda: expand_youtube(playlist_item.uri),
+            lambda result: self._on_playlist_loaded(result, seq, autoplay, from_url),
+            lambda exc: self._on_playlist_failed(exc, seq),
+        )
+
+    def _on_playlist_loaded(self, result, seq: int, autoplay: bool, from_url: bool) -> None:
+        if seq != self._search_seq:
+            return
+        items = tuple(result.items)
+        title = str(getattr(result, "title", "") or "").strip()
+        if self._current_playlist is not None and title and (
+            from_url or not self._current_playlist.title
+            or self._current_playlist.title == "YouTube playlist"
+        ):
+            self._current_playlist = replace(self._current_playlist, title=title)
+        self._update_back_bar()
+        self._set_results(items)
+        if not items:
+            self._set_status("That playlist did not contain any playable videos.")
+            return
+        self.list_view.reveal_index(0)
+        current_title = self._current_playlist.title if self._current_playlist else (title or "playlist")
+        if autoplay:
+            self._c.play_items(items, start=0)
+            self._set_status(f"Playing {len(items)} video(s) from “{_elide(current_title)}”")
+        else:
+            noun = "video" if len(items) == 1 else "videos"
+            self._set_status(f"{len(items)} {noun} · “{_elide(current_title)}”")
+
+    def _on_playlist_failed(self, exc: Exception, seq: int) -> None:
+        if seq != self._search_seq:
+            return
+        self._set_status("")
+        self._restore_drill_return()
+        message = str(exc) if isinstance(exc, YtDlpError) else f"Could not read that playlist: {exc}"
+        dialogs.show_error(self, "YouTube Playlist", message)
+
+    def _restore_drill_return(self) -> None:
+        self._current_playlist = None
+        origin = self._drill_return_view
+        if origin == "saved":
+            self._show_saved_playlists(clear_query=False, update_status=True)
+            return
+        self._view = "results"
+        self._update_back_bar()
+        if self._mode == "playlists":
+            self._set_empty_text("Search YouTube for playlists, or paste a playlist link.")
+            self._set_group_header("CHANNEL / VIDEOS")
+        else:
+            self._set_empty_text("Search YouTube or paste a link.")
+            self._set_group_header("CHANNEL / LENGTH")
+        self._set_results(self._drill_return_items)
+        self._set_status(self._drill_return_status or self._default_status())
+
+    def _back_to_playlists(self) -> None:
+        self._search_seq += 1
+        self._restore_drill_return()
+
+    def _expand_playlist_in_background(self, playlist_item: MediaItem, *, action: str) -> None:
+        if not self._ensure_ytdl_enabled():
+            return
+        self._search_seq += 1
+        seq = self._search_seq
+        self._set_status(f"Loading playlist · {_elide(playlist_item.title)}…")
+        self._tasks.submit(
+            lambda: expand_youtube(playlist_item.uri),
+            lambda result: self._on_playlist_action_loaded(result, seq, playlist_item, action),
+            lambda exc: self._on_playlist_action_failed(exc, seq, action),
+        )
+
+    def _on_playlist_action_loaded(self, result, seq: int, playlist_item, action: str) -> None:
+        if seq != self._search_seq:
+            return
+        items = tuple(result.items)
+        if not items:
+            self._set_status("That playlist did not contain any playable videos.")
+            return
+        title = str(getattr(result, "title", "") or playlist_item.title)
+        if action == "add":
+            self._add_items_to_playlist(items, title)
+        elif action == "play":
+            self._c.play_items(items, start=0)
+            self._set_status(f"Playing {len(items)} video(s) from “{_elide(title)}”")
+        elif action == "open":
+            self._on_playlist_loaded(result, seq, False, False)
+
+    def _on_playlist_action_failed(self, exc: Exception, seq: int, action: str) -> None:
+        if seq != self._search_seq:
+            return
+        self._set_status("")
+        message = str(exc) if isinstance(exc, YtDlpError) else f"Could not read that playlist: {exc}"
+        title = "YouTube Playlist" if action == "add" else "YouTube"
+        dialogs.show_error(self, title, message)
 
     # ----------------------------------------------------------- async results
     def _on_search_loaded(self, result, seq: int) -> None:
@@ -521,10 +952,22 @@ class YouTubePanel(ctk.CTkFrame):
         units = {
             "videos": ("video", "videos"),
             "music": ("song", "songs"),
-            "live": ("live stream", "live streams"),
-        }[self._mode]
+        }.get(self._mode, ("video", "videos"))
         word = units[0] if len(items) == 1 else units[1]
         self._set_status(f"{len(items)} {word} · “{_elide(result.query)}”")
+
+    def _on_playlist_search_loaded(self, result, seq: int) -> None:
+        if seq != self._search_seq:
+            return
+        items = tuple(playlist.to_item() for playlist in result.playlists)
+        self._view = "results"
+        self._set_group_header("CHANNEL / VIDEOS")
+        self._set_results(items)
+        if not items:
+            self._set_status("No YouTube playlists were found.")
+            return
+        noun = "playlist" if len(items) == 1 else "playlists"
+        self._set_status(f"{len(items)} {noun} · “{_elide(result.query)}”")
 
     def _on_search_failed(self, exc: Exception, seq: int) -> None:
         if seq != self._search_seq:

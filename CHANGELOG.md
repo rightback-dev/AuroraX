@@ -7,6 +7,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- YouTube **Playlists** search mode (replaces the old Live mode; legacy `live`
+  settings migrate to `playlists`). Playlist results show a thumbnail, title,
+  channel and video count; activating one drills into its videos in the same
+  list with a **← Playlists** back button and breadcrumb. **Play all**,
+  **Add all**, **Save / Saved** and right-click **Download all** work while
+  browsing playlists; saved playlists persist in the existing SQLite
+  `saved_playlists` table and can be reopened from **Saved playlists** across
+  restarts.
+- **Copy link** entry in the right-click menu for every list row (copies the
+  selected item link, or one link per line for a multi-selection).
+- Settings → YouTube & streaming → **Remember last search** toggle: turn it off
+  to clear any saved YouTube query and always start with an empty search box
+  (the query is neither persisted nor restored).
 - Multi-selection in every list (`Ctrl`/`Shift` click, `Shift+↑/↓`, `Ctrl+A`) with
   batch **Add to Playlist**, **Star**, **Save for Later** and **Remove** actions
   via toolbar buttons, the `Delete` / `S` / `A` keys, and a themed right-click
@@ -78,8 +91,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
   lag and no separate popup; closing uses the window's own `×`.
 
 ### Changed
+- Mini-player mode now opens at the full window's current position, clamped to
+  the screen, and restores the saved full-window geometry on exit.
+- YouTube controls reflowed so the wider **Videos / Music / Playlists** switch
+  never clips and playlist-only Save / Saved playlists buttons sit on their own
+  row (the panel is fixed at 372 px wide).
 - Keyboard shortcuts dialog is now scrollable with a capped height.
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
+
+### Fixed
+- TV tab placeholder text in the query and Country fields no longer disappears
+  on first open until the fields are focused and blurred. Empty-entry clears
+  (`RemoteFilterBar.reset`, list/YouTube search clears and dialog fields) now
+  skip `delete()` while a CTkEntry is only displaying its placeholder.
 
 ## [1.1.0] - 2026-12-21
 

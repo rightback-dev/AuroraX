@@ -18,6 +18,7 @@ def test_defaults():
     assert settings.youtube_limit == YT_LIMIT_DEFAULT == 20
     assert settings.youtube_search_mode == "videos"
     assert settings.youtube_last_query == ""
+    assert settings.youtube_remember_query is True
     assert settings.enable_ytdl is False
     assert settings.show_audio_art is True
     assert settings.hardware_decoding is True
@@ -35,8 +36,9 @@ def test_save_and_load_round_trip(tmp_path):
     store.settings.muted = True
     store.settings.youtube_quality = "480p"
     store.settings.youtube_limit = 75
-    store.settings.youtube_search_mode = "live"
+    store.settings.youtube_search_mode = "playlists"
     store.settings.youtube_last_query = "lofi beats"
+    store.settings.youtube_remember_query = True
     store.settings.theme_mode = "light"
     store.settings.last_folder = "/music/library"
     assert store.save() is True
@@ -119,6 +121,12 @@ def test_youtube_last_query_validation():
     assert Settings.from_dict({"youtube_last_query": "x" * 500}).youtube_last_query == "x" * 200
     assert Settings.from_dict({"youtube_last_query": None}).youtube_last_query == ""
     assert Settings.from_dict({"youtube_last_query": 123}).youtube_last_query == ""
+    # Turning off the save-search option drops any previously stored query.
+    assert Settings.from_dict({
+        "youtube_remember_query": False,
+        "youtube_last_query": "lofi beats",
+    }).youtube_last_query == ""
+    assert Settings.from_dict({"youtube_remember_query": "yes"}).youtube_remember_query is True
 
 
 def test_youtube_quality_and_mode_validation():
@@ -127,8 +135,10 @@ def test_youtube_quality_and_mode_validation():
     for bad in ("4k", "", None, 720, True):
         assert Settings.from_dict({"youtube_quality": bad}).youtube_quality == "720p"
 
-    for mode in ("videos", "music", "live"):
+    for mode in ("videos", "music", "playlists"):
         assert Settings.from_dict({"youtube_search_mode": mode}).youtube_search_mode == mode
+    # Legacy "live" category from older versions becomes Playlists.
+    assert Settings.from_dict({"youtube_search_mode": "live"}).youtube_search_mode == "playlists"
     for bad in ("anime", "", None, 1):
         assert Settings.from_dict({"youtube_search_mode": bad}).youtube_search_mode == "videos"
 

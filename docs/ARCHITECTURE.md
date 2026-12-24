@@ -28,7 +28,7 @@ aurorax/
     network.py             fetch_text() for remote playlists
     logos.py               download/cache tvg-logo images; Tk images made on UI thread
     radio_browser.py       Radio Browser API client + offline station fallback
-    ytdlp.py               YouTube search/expansion, quality formats, stream resolve
+    ytdlp.py               YouTube video/music/playlist search, expansion, quality formats, stream resolve
     epg.py                 downloads/caches XMLTV guides under data/epg, remaps stale URLs
     now_playing.py         station providers (RTL 102.5, Radio Italia, Radio Bruno) + EPG
     downloads.py           streaming yt-dlp downloads to a local folder
@@ -192,9 +192,11 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   view and surface) once the overlay fade completes, restoring it on pointer
   activity or exit.
 - Mini-player mode (`App._enter_mini_mode()` / `_exit_mini_mode()`) hides the
-  chrome, lowers `minsize`, places a 340×230 always-on-top window at the right
-  edge with a compact transport (`_mini_bar`), and keeps `VideoView` / mpv's
-  surface mapped; exiting restores the previous geometry and topmost state.
+  chrome, lowers `minsize`, places a 340×230 always-on-top window at the full
+  window's current position clamped to the virtual screen bounds
+  (`_mini_position()`), and keeps `VideoView` / mpv's surface mapped; exiting
+  restores the saved geometry and topmost state. Closing while mini also
+  persists the saved full-window geometry rather than the mini size.
   The mini transport is a normal docked child row (`_mini_bar` at grid row 2),
   so it moves with the window natively without a separate toplevel or position
   syncing. `dialogs._centre()` falls back to the screen centre whenever a modal
@@ -233,6 +235,34 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   `EpgService.prune_cache()` (older than 60 days or over 150 MB, with a 5-minute
   grace period), mirroring the logo cache policy; stale guides stay usable as an
   offline fallback within that window.
+
+## YouTube Playlists, search memory and list menu
+
+- `services/ytdlp.py` searches YouTube playlists through the playlist-filter
+  results URL and parses flat playlist entries (`YouTubePlaylist`); missing
+  video counts are filled in parallel with lightweight `--playlist-end 1`
+  lookups (best effort). Opening a playlist reuses `expand_youtube()`;
+  `is_youtube_playlist_url()` identifies canonical `playlist?list=` links.
+- `ui/panels/youtube_panel.py` has three modes: Videos, Music and Playlists
+  (legacy `live` settings migrate to `playlists` in `storage/settings.py`).
+  Playlists mode searches playlist rows, supports a **Saved playlists** view
+  backed by the existing SQLite `saved_playlists` table (filtered to YouTube
+  playlist URLs), and drills into one playlist in the same `MediaListView`
+  with a back row (`← Playlists`) and breadcrumb. Save / unsave, Play all,
+  Add all and right-click Download all are wired in the panel/App; Download
+  all expands the playlist on `TaskRunner` before queueing its videos through
+  the normal sequential download pipeline.
+- Settings has `youtube_remember_query` (default `True`). When off, the settings
+  loader, `App._apply_settings_changes()` and the YouTube panel all clear
+  `youtube_last_query`; the panel neither restores nor saves a search query.
+- `ui/media_list.py` shows **Copy link** / **Copy links** in its context menu
+  (newline-separated URIs for multi-selections), and the App supplies
+  `on_download_playlists` so playlist rows offer **Download all**.
+- `CTkEntry` treats its placeholder as real entry content shared with
+  `get() == ""` while focused. Empty-field clears in `RemoteFilterBar.reset()`,
+  `MediaListView._clear_search()`, `YouTubePanel._clear_search_entry()` and
+  Settings/URL dialog entries therefore check `get()` before `delete()`, so the
+  TV tab placeholders survive the initial background `_load()`/`_reset_filters()`.
 
 ## Extending
 

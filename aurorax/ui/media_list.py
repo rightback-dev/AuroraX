@@ -16,7 +16,7 @@ import customtkinter as ctk
 from aurorax.core.formatting import format_time
 from aurorax.core.models import MediaItem
 from aurorax.services.logos import LogoService
-from aurorax.services.ytdlp import is_youtube_url
+from aurorax.services.ytdlp import is_youtube_playlist_url, is_youtube_url
 from aurorax.storage.history import HistoryStore
 from aurorax.ui import theme
 from aurorax.ui.popup_menu import PopupMenu
@@ -73,6 +73,8 @@ class MediaListView(ctk.CTkFrame):
         self.on_save_later: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_reset_position: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_download: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_download_playlists: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_selection_changed: Callable[[], None] | None = None
         self._group_min_x = int(group_min_x)
         self._group_fraction = float(group_fraction)
         self._show_header_count = bool(show_header_count)
@@ -210,6 +212,26 @@ class MediaListView(ctk.CTkFrame):
         )
         self._rebuild_rows()
 
+    def set_empty_text(self, text: str) -> None:
+        """Change the empty-list message for the current panel view."""
+        self._empty_text = str(text or "")
+        self._request_paint()
+
+    def set_group_header(self, text: str) -> None:
+        """Change the group column heading (e.g. playlists vs. videos)."""
+        try:
+            self._header_group.configure(text=str(text or ""))
+        except tk.TclError:
+            pass
+
+    def _notify_selection(self) -> None:
+        callback = self.on_selection_changed
+        if callable(callback):
+            try:
+                callback()
+            except Exception:  # noqa: BLE001 - selection display is best-effort
+                log.debug("selection callback failed", exc_info=True)
+
     def refresh_favorites(self) -> None:
         """Re-read favourites after another panel toggled a star."""
         self._load_favorites()
@@ -257,6 +279,7 @@ class MediaListView(ctk.CTkFrame):
             index for index in indices if 0 <= index < len(self._items)
         }
         self._selected = min(self._selected_set) if self._selected_set else None
+        self._notify_selection()
         self._request_paint()
 
     def _select_all(self, _event=None):
@@ -304,7 +327,10 @@ class MediaListView(ctk.CTkFrame):
 
     def _clear_search(self, _event=None):
         if self.search_entry is not None:
-            self.search_entry.delete(0, "end")
+            # CTkEntry.get() is "" while only its placeholder is shown; deleting
+            # then would wipe the placeholder text until the field is refocused.
+            if self.search_entry.get():
+                self.search_entry.delete(0, "end")
             self._rebuild_rows()
         return "break"
 
@@ -328,6 +354,7 @@ class MediaListView(ctk.CTkFrame):
         if self._selected not in self._selected_set:
             self._selected = min(self._selected_set) if self._selected_set else None
         self._update_count_label(tokens=bool(tokens))
+        self._notify_selection()
         self._request_paint()
 
     def _update_count_label(self, *, tokens: bool) -> None:
@@ -563,6 +590,7 @@ class MediaListView(ctk.CTkFrame):
             self._selected_set = {index}
             self._selected = index
         self.canvas.focus_set()
+        self._notify_selection()
         self._request_paint()
 
     def reveal_index(self, index: int) -> None:
@@ -577,6 +605,7 @@ class MediaListView(ctk.CTkFrame):
             if total > 0:
                 self.canvas.yview_moveto(max(0.0, min(1.0, max(0, row - 2) * _ROW_H / total)))
         self.canvas.focus_set()
+        self._notify_selection()
         self._request_paint()
 
     def _on_double_click(self, event) -> None:
@@ -807,6 +836,7 @@ class MediaListView(ctk.CTkFrame):
         if row is not None and self._visible[row] not in self._selected_set:
             self._selected_set = {self._visible[row]}
             self._selected = self._visible[row]
+            self._notify_selection()
             self._request_paint()
         items = self.selected_items()
         if not items:
@@ -828,11 +858,27 @@ class MediaListView(ctk.CTkFrame):
             entries.append(("Save for Later", lambda: self.on_save_later(items)))
         if callable(self.on_reset_position):
             entries.append(("Start from beginning", lambda: self.on_reset_position(items)))
-        yt_items = tuple(item for item in items if is_youtube_url(item.uri))
+        entries.append((
+            "Copy links" if len(items) > 1 else "Copy link",
+            lambda selected=items: self._copy_links(selected),
+        ))
+        playlist_items = tuple(item for item in items if is_youtube_playlist_url(item.uri))
+        if playlist_items and callable(self.on_download_playlists):
+            label = (
+                "Download all" if len(playlist_items) == 1
+                else f"Download all ({len(playlist_items)} playlists)"
+            )
+            entries.append((
+                label, lambda selected=playlist_items: self.on_download_playlists(selected),
+            ))
+        yt_items = tuple(
+            item for item in items
+            if is_youtube_url(item.uri) and not is_youtube_playlist_url(item.uri)
+        )
         if yt_items and callable(self.on_download):
             entries.append((
                 "Download video" if len(yt_items) == 1 else f"Download {len(yt_items)} videos",
-                lambda: self.on_download(yt_items),
+                lambda selected=yt_items: self.on_download(selected),
             ))
         if callable(self.on_delete):
             entries.append((None, lambda: None))
@@ -844,6 +890,18 @@ class MediaListView(ctk.CTkFrame):
             return
         menu = PopupMenu(self, entries, width=232)
         menu.show_at(event.x_root, event.y_root)
+
+    def _copy_links(self, items: tuple[MediaItem, ...]) -> None:
+        if not items:
+            return
+        text = "\n".join(item.uri for item in items)
+        try:
+            top = self.winfo_toplevel()
+            top.clipboard_clear()
+            top.clipboard_append(text)
+            top.update_idletasks()
+        except tk.TclError:
+            log.debug("could not copy links to clipboard", exc_info=True)
 
     def _set_hover(self, row: int | None) -> None:
         if row != self._hover:
@@ -865,6 +923,7 @@ class MediaListView(ctk.CTkFrame):
         else:
             self._selected_set = {self._visible[row]}
         self._selected = self._visible[row]
+        self._notify_selection()
         self._request_paint()
 
     def _activate_selected(self) -> None:

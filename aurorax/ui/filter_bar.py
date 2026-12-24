@@ -99,8 +99,12 @@ class RemoteFilterBar(ctk.CTkFrame):
     def reset(self) -> None:
         """Clear both entries without triggering a search."""
         self.cancel()
-        self.query.delete(0, "end")
-        self.country.delete(0, "end")
+        # CTkEntry.get() returns "" while only the placeholder is displayed;
+        # calling delete() in that state erases the placeholder until refocus.
+        if self.query.get():
+            self.query.delete(0, "end")
+        if self.country.get():
+            self.country.delete(0, "end")
 
     def clear(self) -> None:
         self.reset()

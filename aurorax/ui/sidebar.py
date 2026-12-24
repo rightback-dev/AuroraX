@@ -23,7 +23,7 @@ SECTIONS = (
     ("Downloads", "import", "Downloaded YouTube videos (Alt+6)"),
     ("TV", "tv", "Live TV / IPTV channels (Alt+7)"),
     ("Radio", "radio", "Internet radio directory (Alt+8)"),
-    ("YouTube", "youtube", "Search YouTube videos, music and live streams (Alt+9)"),
+    ("YouTube", "youtube", "Search YouTube videos, music and playlists (Alt+9)"),
 )
 
 _NAV_GROUPS = (

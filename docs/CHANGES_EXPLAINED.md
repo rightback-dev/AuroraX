@@ -29,7 +29,7 @@ Firefox is open.
 | Navigation | Eight plain sidebar sections including Anime | **Seven sections in two labelled groups** (Library and Live & Online); full labelled card by default, **64 px icon rail below 1060 px** | Groups related destinations together and keeps small windows roomy |
 | Look & feel | Dark palette with teal accent, zebra-striped rows, boxy ad-hoc controls | **Calm slate dark + paper light palettes**, restrained blue accent, flat rows with crisp rectangular selection, grouped settings cards and a consistent button hierarchy | Modern desktop-player feel; readable in Dark, Light and System modes |
 | Sidebar | 8 sections including Anime | **7 sections**, grouped and labelled; icon rail collapses on narrow windows | Easier to read and click; fits the 600 px minimum window height |
-| YouTube extras | “Free anime”, “Full movies”, “Cartoons” preset buttons | Removed; normal search with **Videos / Music / Live** remains | Simpler screen, fewer buttons and less code to maintain |
+| YouTube extras | “Free anime”, “Full movies”, “Cartoons” preset buttons | Removed; normal search with **Videos / Music / Playlists** remains | Simpler screen, fewer buttons and less code to maintain |
 | Anime section | Separate Anime tab and panel | Removed | One less panel to build and keep in memory |
 | mpv cache | 64 MB forward + 16 MB back buffer | **32 MB + 8 MB** normally; **16 MB + 4 MB** when free RAM is below 1 GB | Stops the player from pushing the desktop into swap when Firefox is open |
 | Audio buffer | 0.2 seconds | **0.5 seconds**, plus `cache-pause` | A short CPU spike is absorbed instead of becoming a click, stutter or dropout |
@@ -189,20 +189,26 @@ are friendlier.
 
 #### YouTube tab layout
 
-The YouTube tab is arranged in six rows, top to bottom:
+The YouTube tab is arranged in rows, top to bottom:
 
 1. Search box + Search button + Clear button.
-2. `Videos / Music / Live` mode switch + `Play all`.
-3. `Results − [number] +` on the left and `Add all`, Copy, Refresh on the right.
-4. `Quality` row with its five buttons.
-5. Status line (searching, result count, errors, copied link, etc.).
-6. The results list.
+2. Full-width `Videos / Music / Playlists` mode switch (so all three labels
+   fit at the 372 px panel width).
+3. `Play all` + Add selected + Star.
+4. `Results − [number] +` on the left and `Add all`, Copy, Refresh on the right.
+5. Playlist-only row: `Save` / `Saved` + `Saved playlists` (hidden outside
+   Playlists mode).
+6. `Quality` row with its five buttons.
+7. Status line (searching, result count, errors, copied link, etc.).
+8. Back button (`← Playlists`) + breadcrumb, shown only while inside one
+   playlist.
+9. The results list.
 
 The results list is configured to **stretch to the full width of the panel and
 take all remaining height down to the bottom**. In Tkinter terms, the panel’s
-row 5 has `weight=1`, and the list is placed with `sticky="nsew"` so it grows
-and shrinks with the window. The rows above use spacers and flexible columns
-so nothing is cut off at the 880 px minimum window width.
+list row has `weight=1`, and the list is placed with `sticky="nsew"` so it
+grows and shrinks with the window. The rows above use spacers and flexible
+columns so nothing is cut off at the 880 px minimum window width.
 
 #### Sidebar
 
@@ -226,7 +232,7 @@ so nothing is cut off at the 880 px minimum window width.
   button and no hidden panel.
 - The three YouTube preset buttons (**Free anime**, **Full movies**,
   **Cartoons**) were removed. You can still type any search or choose
-  **Videos / Music / Live**; the starting category can be set in Settings.
+  **Videos / Music / Playlists**; the starting category can be set in Settings.
 - `README.md` and `docs/ARCHITECTURE.md` were updated to match.
 
 ---
@@ -851,10 +857,11 @@ leaving full screen always restores the normal cursor.
 ## 8. Mini player and the queue dialog
 
 - **Mini** in the header (or `Ctrl+Shift+M`) turns AuroraX into a small
-  340×230 window parked at the right edge of the screen, on top of other apps,
-  with just the video and a tiny play / previous / next / restore bar. Great for
-  keeping an eye on a video while working. Click the expand button (or press
-  `Ctrl+Shift+M` again) to get the full window back with its previous size.
+  340×230 window kept at the full window’s current position (clamped so it stays
+  on screen), on top of other apps, with just the video and a tiny play /
+  previous / next / restore bar. Great for keeping an eye on a video while
+  working. Click the expand button (or press `Ctrl+Shift+M` again) to get the
+  full window back at its previous position and size.
 - The **Up Next** dialog no longer has an extra `✕` button in its toolbar —
   use the window's normal `×` or `Esc` to close it, just like other pop-ups.
 
@@ -929,3 +936,76 @@ Download for YouTube links) also work there.
   video ID and loads the YouTube thumbnail through the same cached logo service
   used everywhere else. Files without a YouTube ID fall back to the letter
   avatar as before.
+
+
+## 10. YouTube Playlists, saved searches, mini position and TV placeholders
+
+### 10.1 YouTube Playlists instead of Live
+
+The YouTube category switch is now **Videos / Video music / Playlists**. The
+old **Live** mode was removed; anyone whose settings file still says `live`
+is migrated automatically to `playlists` when settings load.
+
+In **Playlists** mode, `yt-dlp` searches YouTube’s playlist-filtered results.
+Each row shows the playlist thumbnail, title, channel and number of videos.
+YouTube does not always include the video count in its search response, so
+AuroraX fills missing counts with a few lightweight parallel lookups — if one
+fails, the row still works without a count.
+
+Double-clicking (or pressing Enter on) a playlist opens its videos **in the
+same list**. A `← Playlists` button and a breadcrumb (`Playlist · Channel`)
+appear above the list, and going back returns to the exact search results or
+saved-playlists view you came from.
+
+While browsing playlists you can:
+
+- **Play all** the videos in the selected/first playlist, or **Add all** of
+  them to the working Playlist.
+- **Save** / **Saved** toggle the playlist in SQLite (the same `saved_playlists`
+  table Watch Later uses, filtered to YouTube playlist URLs).
+- Open **Saved playlists** to see saved lists again after a restart, then
+  double-click to reopen one.
+- Right-click a playlist and choose **Download all** (the playlist is expanded
+  in the background first, then its videos join the normal one-at-a-time
+  download queue).
+
+Every list row’s right-click menu also has **Copy link** (or **Copy links**
+for a multi-selection, one per line).
+
+### 10.2 Remember last search setting
+
+Settings → **YouTube & streaming** has a **Remember last search** switch. It
+is on by default, matching the old behaviour. Turn it off and AuroraX:
+
+- clears any stored YouTube search query immediately,
+- ignores a previously stored query on the next start, and
+- does not save new searches while the switch is off.
+
+The setting is validated like the other booleans (`youtube_remember_query` in
+`storage/settings.py`), and the search box stays empty until you type in it.
+
+### 10.3 Mini player position
+
+Entering mini mode previously jumped to the side of the screen. Now it opens a
+340×230 mini window at the full window’s current `(x, y)` position, clamped to
+the visible virtual screen so it cannot land off-screen. Exiting preserves the
+full window’s saved geometry (position and size), even if you moved the mini
+window around. The docked mini transport is unchanged.
+
+### 10.4 TV tab placeholders disappearing on first open
+
+**Symptom:** the TV tab’s search placeholder (`Channel name or tag…`) and
+`Country…` placeholder were blank when the tab first opened. They only appeared
+after clicking into each field and clicking elsewhere.
+
+**Cause:** CustomTkinter’s `CTkEntry` inserts its placeholder as the real entry
+text and reports `get() == ""` while the placeholder is active. On first build
+the TV panel immediately loads the playlist and calls `RemoteFilterBar.reset()`,
+which unconditionally called `delete(0, "end")`. That erased the placeholder,
+while CTkEntry still believed the placeholder was active.
+
+**Fix:** empty-field clears now only call `delete()` when `get()` is non-empty.
+This protects the TV filter bar as well as the list/YouTube search clears and
+Settings URL/folder entries that had the same latent pattern. Regression tests
+assert the placeholders are still visible right after building the TV panel and
+after resetting its filters.

@@ -29,7 +29,12 @@ from aurorax.services.downloads import (
 from aurorax.services.epg import EpgService
 from aurorax.services.logos import LogoService
 from aurorax.services.now_playing import NowPlayingService
-from aurorax.services.ytdlp import YtDlpError, is_youtube_url
+from aurorax.services.ytdlp import (
+    YtDlpError,
+    expand_youtube,
+    is_youtube_playlist_url,
+    is_youtube_url,
+)
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.m3u import parse_m3u_file
 from aurorax.storage.playlist_state import load_playlist, save_playlist
@@ -443,7 +448,8 @@ class App(ctk.CTk):
             panel = YouTubePanel(
                 frame, self.controller, self.settings, self.tasks, self.history, self.logos,
                 on_add_to_playlist=self._add_to_playlist,
-                on_enable_ytdl=self._enable_youtube, icons=icons,
+                on_enable_ytdl=self._enable_youtube,
+                on_saved_changed=self._refresh_watch_later, icons=icons,
             )
             self.youtube_panel = panel
         else:
@@ -467,6 +473,7 @@ class App(ctk.CTk):
             list_view.on_reset_position = lambda items, p=panel: p._reset_position(items)
         list_view.on_save_later = self._save_for_later
         list_view.on_download = self._download_items
+        list_view.on_download_playlists = self._download_playlists
 
     def _save_for_later(self, items) -> None:
         """Save stream/playlist links to Watch Later (or remove if all saved)."""
@@ -493,6 +500,11 @@ class App(ctk.CTk):
             self._copy_after = self.after(2500, self._restore_header)
         except tk.TclError:
             self._copy_after = None
+
+    def _refresh_watch_later(self) -> None:
+        watch_later = self._panels.get("Watch Later")
+        if watch_later is not None:
+            watch_later.refresh()
 
     def _build_transport(self, icons: dict) -> None:
         self.control_bar = ControlBar(
@@ -565,6 +577,25 @@ class App(ctk.CTk):
         else:
             self._enter_mini_mode()
 
+    def _mini_position(self, mini_w: int, mini_h: int) -> tuple[int, int]:
+        """Keep the mini window where the full window is, clamped to the screen."""
+        try:
+            self.update_idletasks()
+            x, y = self.winfo_rootx(), self.winfo_rooty()
+            vx, vy = self.winfo_vrootx(), self.winfo_vrooty()
+            vw, vh = self.winfo_vrootwidth(), self.winfo_vrootheight()
+        except tk.TclError:
+            return 0, 0
+        if vw <= 1 or vh <= 1:
+            vx = vy = 0
+            try:
+                vw, vh = self.winfo_screenwidth(), self.winfo_screenheight()
+            except tk.TclError:
+                return max(0, int(x)), max(0, int(y))
+        x = max(vx, min(int(x), vx + max(0, int(vw) - mini_w)))
+        y = max(vy, min(int(y), vy + max(0, int(vh) - mini_h)))
+        return x, y
+
     def _enter_mini_mode(self) -> None:
         if self._player_fullscreen:
             self._exit_player_fullscreen()
@@ -584,8 +615,7 @@ class App(ctk.CTk):
         self.video_view.grid_configure(column=0, columnspan=3, padx=0, sticky="nsew")
         self.video_view.configure(corner_radius=0, border_width=0)
         mini_w, mini_h = 340, 230
-        x = max(0, self.winfo_screenwidth() - mini_w - 12)
-        y = 72
+        x, y = self._mini_position(mini_w, mini_h)
         self.minsize(240, 180)
         self.geometry(f"{mini_w}x{mini_h}+{x}+{y}")
         self.resizable(False, False)
@@ -766,7 +796,12 @@ class App(ctk.CTk):
         s.seek_step_long = max(1, min(600, int(changes["seek_step_long"])))
         s.youtube_limit = max(1, min(100, int(changes["youtube_limit"])))
         mode = changes["youtube_search_mode"]
-        s.youtube_search_mode = mode if mode in ("videos", "music", "live") else "videos"
+        s.youtube_search_mode = mode if mode in ("videos", "music", "playlists") else "videos"
+        s.youtube_remember_query = bool(
+            changes.get("youtube_remember_query", s.youtube_remember_query)
+        )
+        if not s.youtube_remember_query:
+            s.youtube_last_query = ""
         quality = changes.get("youtube_quality", s.youtube_quality)
         from aurorax.services.ytdlp import normalize_youtube_quality
         quality = normalize_youtube_quality(quality)
@@ -982,7 +1017,10 @@ class App(ctk.CTk):
 
     def _download_items(self, items) -> None:
         """Queue selected YouTube videos to download one at a time."""
-        videos = tuple(item for item in items if is_youtube_url(item.uri))
+        videos = tuple(
+            item for item in items
+            if is_youtube_url(item.uri) and not is_youtube_playlist_url(item.uri)
+        )
         if not videos:
             return
         quality = self.settings.youtube_quality
@@ -1007,6 +1045,39 @@ class App(ctk.CTk):
                 item, folder, quality, kind, index, len(videos),
                 small_thumb if index == 1 else None,
             )
+
+    def _download_playlists(self, items) -> None:
+        """Expand playlist link(s) in the background, then download every video."""
+        playlists = tuple(
+            item for item in items if is_youtube_playlist_url(item.uri)
+        )
+        if not playlists:
+            return
+        noun = "playlist" if len(playlists) == 1 else "playlists"
+        self._download_status(f"Loading {noun}…")
+
+        def work():
+            videos: list[MediaItem] = []
+            for playlist in playlists:
+                result = expand_youtube(playlist.uri)
+                videos.extend(result.items)
+            return tuple(videos)
+
+        def done(videos) -> None:
+            if not videos:
+                self._download_status("Nothing to download from that playlist.")
+                return
+            self._download_items(videos)
+
+        def failed(exc: Exception) -> None:
+            message = (
+                str(exc) if isinstance(exc, YtDlpError)
+                else f"Could not read that playlist: {exc}"
+            )
+            self._download_status("Playlist download failed.")
+            dialogs.show_error(self, "Download Playlist", message)
+
+        self.tasks.submit(work, done, failed)
 
     def _queue_download(
         self, item, folder, quality: str, kind: str,
