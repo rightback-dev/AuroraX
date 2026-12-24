@@ -212,29 +212,79 @@ class MessageDialog(_ModalDialog):
         self._footer(choices or [("OK", "ok")], row=1, bind_return=True)
 
 
-class DownloadQualityDialog(_ModalDialog):
-    """Ask which quality to use for a one-off YouTube download."""
+class DownloadOptionsDialog(_ModalDialog):
+    """Choose download type and quality, with the video's thumbnail."""
 
-    def __init__(self, parent, title: str = "Download video") -> None:
-        super().__init__(parent, "Download quality")
+    _KIND_LABELS = {
+        "Video + audio": "video",
+        "Video only": "video_only",
+        "Audio only": "audio_only",
+    }
+
+    def __init__(
+        self, parent, title: str = "Download video",
+        thumbnail=None,
+    ) -> None:
+        super().__init__(parent, "Download video")
         self._header(
-            "youtube", title, "Choose the quality for this download:",
+            "youtube", title, "Choose what to save and the quality:",
             tone="accent",
         )
-        self._quality_var = ctk.StringVar(value="720p")
+        row = 1
+        if thumbnail is not None:
+            self._thumbnail = thumbnail  # keep the Tk image alive
+            ctk.CTkLabel(self._body, text="", image=thumbnail).grid(
+                row=row, column=0, pady=(12, 0),
+            )
+            row += 1
+
+        ctk.CTkLabel(
+            self._body, text="CONTENT", anchor="w", font=theme.font(10, "bold"),
+            text_color=theme.TEXT_DIM,
+        ).grid(row=row, column=0, sticky="w", pady=(14, 4))
+        self._kind_var = ctk.StringVar(value="Video + audio")
         ctk.CTkSegmentedButton(
+            self._body, values=list(self._KIND_LABELS), variable=self._kind_var,
+            command=self._on_kind_change, height=32, corner_radius=9,
+            font=theme.font(11), fg_color=theme.SURFACE_2,
+            selected_color=theme.ACCENT_SOFT,
+            selected_hover_color=theme.ACCENT_SOFT_HOVER,
+            unselected_color=theme.SURFACE_2,
+            unselected_hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT, text_color_disabled=theme.TEXT_DIM,
+        ).grid(row=row + 1, column=0, sticky="ew")
+
+        ctk.CTkLabel(
+            self._body, text="QUALITY", anchor="w", font=theme.font(10, "bold"),
+            text_color=theme.TEXT_DIM,
+        ).grid(row=row + 2, column=0, sticky="w", pady=(12, 4))
+        self._quality_var = ctk.StringVar(value="720p")
+        self._quality_switch = ctk.CTkSegmentedButton(
             self._body, values=list(YT_QUALITIES), variable=self._quality_var,
-            height=34, corner_radius=9, font=theme.font(11),
+            height=32, corner_radius=9, font=theme.font(11),
             fg_color=theme.SURFACE_2, selected_color=theme.ACCENT_SOFT,
             selected_hover_color=theme.ACCENT_SOFT_HOVER,
             unselected_color=theme.SURFACE_2,
             unselected_hover_color=theme.SURFACE_3,
             text_color=theme.TEXT, text_color_disabled=theme.TEXT_DIM,
-        ).grid(row=1, column=0, sticky="ew", pady=(16, 0))
-        self._footer([("Cancel", None), ("Download", "ok")], row=2, bind_return=True)
+        )
+        self._quality_switch.grid(row=row + 3, column=0, sticky="ew")
+        self._footer([("Cancel", None), ("Download", "ok")], row=row + 4,
+                     bind_return=True)
+
+    def _on_kind_change(self, _value: str) -> None:
+        try:
+            self._quality_switch.configure(
+                state="disabled" if self._kind_var.get() == "Audio only" else "normal"
+            )
+        except tk.TclError:
+            pass
 
     def _ok(self) -> None:
-        self._finish(self._quality_var.get())
+        self._finish({
+            "kind": self._KIND_LABELS.get(self._kind_var.get(), "video"),
+            "quality": self._quality_var.get(),
+        })
 
 
 def show_error(parent, title: str, message: str) -> None:

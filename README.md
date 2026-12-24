@@ -42,8 +42,10 @@ stepper and the quality selector. Screenshots use demo data.*
   Later*), backed by the local SQLite database
 - **YouTube downloads** to `~/Downloads/AuroraX` (configurable in Settings):
   right-click any YouTube video in **any tab** → *Download video*, choose the
-  quality each time (default) or reuse the YouTube playback quality, follow
-  progress in the header, and manage saved files in the **Downloads** tab
+  quality each time (default) or reuse the YouTube playback quality, pick
+  Video + audio / Video only / Audio only with the video thumbnail, follow
+  progress in the header and in persistent progress rows, and manage saved
+  files in the **Downloads** tab
   (play, search, Open Folder, Remove / Clear with confirmation, Add to
   Playlist, Star)
 - **Drag & drop** media files, M3U playlists or stream URLs onto the window to

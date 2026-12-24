@@ -5,6 +5,7 @@ import logging
 import os
 import subprocess
 import sys
+import tkinter as tk
 from pathlib import Path
 
 import customtkinter as ctk
@@ -15,7 +16,7 @@ from aurorax.services.controller import PlayerController
 from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.settings import Settings
-from aurorax.ui import dialogs
+from aurorax.ui import dialogs, theme
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
 from aurorax.ui.panels import add_selected_to_favorites
@@ -37,7 +38,7 @@ class DownloadsPanel(ctk.CTkFrame):
         self._on_add_to_playlist = on_add_to_playlist
         self._icons = icons or get_icons()
 
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(2, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
@@ -51,13 +52,66 @@ class DownloadsPanel(ctk.CTkFrame):
         self._tool(toolbar, "", "star", self._star_selected,
                    tooltip="Add selected download(s) to Favorites")
 
+        self.progress_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.progress_frame.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
+        self.progress_frame.grid_remove()
+        self._progress_rows: dict[str, tuple] = {}
+
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Right-click a YouTube video → Download to save it here.",
             search_placeholder="Search downloads…",
             history=history, logos=logos,
         )
-        self.list_view.grid(row=1, column=0, sticky="nsew")
+        self.list_view.grid(row=2, column=0, sticky="nsew")
         self.refresh()
+
+    def update_progress(self, jobs: dict) -> None:
+        """Show/update a compact progress bar per active download."""
+        for key in list(self._progress_rows):
+            if key not in jobs:
+                for widget in self._progress_rows.pop(key):
+                    try:
+                        widget.destroy()
+                    except tk.TclError:
+                        pass
+        for key, job in jobs.items():
+            percent = max(0.0, min(100.0, float(job.get("percent", 0.0))))
+            if key not in self._progress_rows:
+                card = ctk.CTkFrame(
+                    self.progress_frame, fg_color=theme.SURFACE_2,
+                    corner_radius=10, border_width=1, border_color=theme.BORDER,
+                )
+                card.pack(fill="x", pady=(0, 4))
+                pct_label = ctk.CTkLabel(
+                    card, text="", width=44, anchor="e",
+                    font=theme.font(10), text_color=theme.TEXT_MUTED,
+                )
+                pct_label.pack(side="right", padx=(0, 8))
+                info = ctk.CTkFrame(card, fg_color="transparent")
+                info.pack(side="left", fill="x", expand=True, padx=(8, 4), pady=6)
+                title = job.get("title", "Download")
+                ctk.CTkLabel(
+                    info, text=title[:48] + ("…" if len(title) > 48 else ""),
+                    anchor="w", font=theme.font(10, "bold"), text_color=theme.TEXT,
+                ).pack(fill="x")
+                bar = ctk.CTkProgressBar(
+                    info, height=6, corner_radius=3,
+                    progress_color=theme.ACCENT, fg_color=theme.SURFACE_3,
+                )
+                bar.pack(fill="x", pady=(4, 0))
+                thumb = job.get("thumbnail")
+                if thumb is not None:
+                    ctk.CTkLabel(card, text="", image=thumb).pack(
+                        side="left", padx=(6, 0),
+                    )
+                self._progress_rows[key] = (card, bar, pct_label)
+            _card, bar, pct_label = self._progress_rows[key]
+            bar.set(percent / 100.0)
+            pct_label.configure(text=f"{percent:.0f}%")
+        if self._progress_rows:
+            self.progress_frame.grid()
+        else:
+            self.progress_frame.grid_remove()
 
     def _tool(self, parent, text: str, icon: str, command, *, kind: str = "secondary",
               tooltip: str | None = None) -> ctk.CTkButton:

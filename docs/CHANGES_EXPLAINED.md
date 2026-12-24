@@ -883,3 +883,14 @@ folder: double-click/Enter plays a file, search finds it, **Open Folder**
 opens your file manager, and **Remove** / **Clear** ask for confirmation before
 deleting files from disk. The usual right-click actions (Add to Playlist, Star,
 Download for YouTube links) also work there.
+
+### Download progress, thumbnails and full-name tooltips
+
+- The **Downloads** tab now keeps a small progress row (with the video's
+  thumbnail, title, bar and percentage) for every active download, so you can
+  always see how far along it is without watching the header.
+- The download popup shows a **thumbnail** of the video and lets you choose
+  **Video + audio**, **Video only** or **Audio only** before downloading,
+  alongside the quality.
+- Hover over any row in any list to see a tooltip with its **full title**
+  (and group), even when the row text is shortened to fit.

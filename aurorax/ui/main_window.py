@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gc
+import io
 import logging
 import os
 import re
@@ -11,14 +12,14 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 
 import customtkinter as ctk
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 from aurorax import config
 from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS
 from aurorax.core.models import MediaItem, PlaybackStatus, is_stream_uri
 from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
 from aurorax.services.controller import PlayerController
-from aurorax.services.downloads import download_youtube
+from aurorax.services.downloads import download_youtube, fetch_thumbnail
 from aurorax.services.epg import EpgService
 from aurorax.services.logos import LogoService
 from aurorax.services.now_playing import NowPlayingService
@@ -131,6 +132,8 @@ class App(ctk.CTk):
         self._header_key = None
         self._copy_after: str | None = None
         self._download_progress: "SimpleQueue[tuple[str, float]]" = SimpleQueue()
+        self._download_jobs: dict[str, dict] = {}
+        self._download_thumbs: dict[str, object] = {}
         self._focus_after: str | None = None
         self._app_focused = True
         self._pump_id: str | None = None
@@ -416,6 +419,7 @@ class App(ctk.CTk):
                 on_add_to_playlist=self._add_to_playlist, icons=icons,
             )
             self.downloads_panel = panel
+            panel.update_progress(self._download_jobs)
         elif name == "Radio":
             panel = RadioPanel(
                 frame, self.controller, self.tasks, self.history, self.logos,
@@ -944,55 +948,104 @@ class App(ctk.CTk):
             dialogs.show_error(self, "Settings", "Could not write settings to disk.")
 
     # -------------------------------------------------------------- downloads
+    def _download_thumbnails(self, uri: str):
+        """Return ``(large, small)`` CTkImages for the options dialog and progress row."""
+        import customtkinter as ctk
+
+        data = fetch_thumbnail(uri)
+        if data is None:
+            return None, None
+        try:
+            pil = Image.open(io.BytesIO(data)).convert("RGB")
+            large_pil = pil.resize((160, 90))
+            small_pil = pil.resize((64, 36))
+            large = ctk.CTkImage(light_image=large_pil, dark_image=large_pil, size=(160, 90))
+            small = ctk.CTkImage(light_image=small_pil, dark_image=small_pil, size=(64, 36))
+            return large, small
+        except Exception:  # noqa: BLE001 - decorative thumbnail only
+            return None, None
+
     def _download_items(self, items) -> None:
         """Download selected YouTube videos (from any tab) to the download folder."""
         videos = tuple(item for item in items if is_youtube_url(item.uri))
         if not videos:
             return
         quality = self.settings.youtube_quality
+        kind = "video"
         if self.settings.download_quality_mode == "ask":
             title = (
                 f"Download “{videos[0].title}”" if len(videos) == 1
                 else f"Download {len(videos)} videos"
             )
-            quality = dialogs.DownloadQualityDialog(self, title).show()
-            if quality is None:
+            large_thumb, small_thumb = self._download_thumbnails(videos[0].uri)
+            options = dialogs.DownloadOptionsDialog(
+                self, title, thumbnail=large_thumb,
+            ).show()
+            if options is None:
                 return
+            quality, kind = options["quality"], options["kind"]
+        else:
+            small_thumb = None
         folder = self.settings.effective_download_dir
         for index, item in enumerate(videos, start=1):
-            self._queue_download(item, folder, quality, index, len(videos))
+            self._queue_download(
+                item, folder, quality, kind, index, len(videos), small_thumb,
+            )
 
-    def _queue_download(self, item, folder, quality: str, index: int, total: int) -> None:
+    def _queue_download(
+        self, item, folder, quality: str, kind: str,
+        index: int, total: int, thumb=None,
+    ) -> None:
+        job_id = f"{index}:{item.uri}"
         prefix = f"Downloading {index}/{total}: " if total > 1 else "Downloading: "
         label = prefix + item.title
+        self._download_jobs[job_id] = {
+            "title": item.title, "percent": 0.0, "thumbnail": thumb,
+        }
+        if thumb is not None:
+            self._download_thumbs[job_id] = thumb
+        self._sync_download_progress()
         self._download_status(label)
 
         def work():
             def on_progress(percent: float) -> None:
-                self._download_progress.put((label, percent))
+                self._download_progress.put((job_id, percent))
 
-            return download_youtube(item.uri, folder, quality, on_progress=on_progress)
+            return download_youtube(
+                item.uri, folder, quality, kind=kind, on_progress=on_progress,
+            )
 
         self.tasks.submit(
             work,
-            lambda path: self._on_download_done(path, index, total),
-            lambda exc: self._on_download_failed(exc, item.title),
+            lambda path: self._on_download_done(path, job_id, index, total),
+            lambda exc: self._on_download_failed(exc, item.title, job_id),
         )
 
-    def _on_download_done(self, path, index: int, total: int) -> None:
+    def _on_download_done(self, path, job_id: str, index: int, total: int) -> None:
+        self._download_jobs.pop(job_id, None)
+        self._download_thumbs.pop(job_id, None)
+        self._sync_download_progress()
         prefix = f"Downloaded {index}/{total}: " if total > 1 else "Downloaded: "
         self._download_status(prefix + Path(path).name)
         downloads = self._panels.get("Downloads")
         if downloads is not None:
             downloads.refresh()
 
-    def _on_download_failed(self, exc: Exception, title: str) -> None:
+    def _on_download_failed(self, exc: Exception, title: str, job_id: str) -> None:
+        self._download_jobs.pop(job_id, None)
+        self._download_thumbs.pop(job_id, None)
+        self._sync_download_progress()
         message = (
             str(exc) if isinstance(exc, YtDlpError)
             else f"Could not download “{title}”: {exc}"
         )
         dialogs.show_error(self, "Download", message)
         self._restore_header()
+
+    def _sync_download_progress(self) -> None:
+        downloads = self._panels.get("Downloads")
+        if downloads is not None:
+            downloads.update_progress(self._download_jobs)
 
     def _download_status(self, text: str) -> None:
         self.header_subtitle.set_text(text)
@@ -1015,8 +1068,13 @@ class App(ctk.CTk):
             except Empty:
                 break
         if latest is not None:
-            label, percent = latest
-            self._download_status(f"{label} · {percent:.0f}%")
+            job_id, percent = latest
+            job = self._download_jobs.get(job_id)
+            if job is not None:
+                job["percent"] = percent
+                self._sync_download_progress()
+                prefix = "Downloading: "
+                self._download_status(f"{prefix}{job['title']} · {percent:.0f}%")
 
     def _add_to_playlist(self, items) -> int:
         panel = self._ensure_panel("Playlist")

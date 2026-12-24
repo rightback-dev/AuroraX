@@ -91,6 +91,9 @@ class MediaListView(ctk.CTkFrame):
         self._scrollregion: tuple[int, int, int, int] | None = None
         self._paint_after: str | None = None
         self._trunc_cache: dict[tuple, str] = {}
+        self._tip_after: str | None = None
+        self._tip_window: tk.Toplevel | None = None
+        self._tip_item: str | None = None
 
         self.grid_columnconfigure(0, weight=1)
         row = 0
@@ -147,7 +150,9 @@ class MediaListView(ctk.CTkFrame):
         self.canvas.configure(yscrollcommand=self._on_scroll)
 
         self.canvas.bind("<Configure>", lambda _e: self._request_paint())
-        self.canvas.bind("<Button-1>", self._on_click)
+        self.canvas.bind("<Button-1>", self._on_click, add="+")
+        self.canvas.bind("<Button-1>", lambda _e: self._hide_tooltip(), add="+")
+        self.canvas.bind("<Button-3>", lambda _e: self._hide_tooltip(), add="+")
         self.canvas.bind("<Double-Button-1>", self._on_double_click)
         self.canvas.bind("<Return>", lambda _e: self._activate_selected())
         self.canvas.bind("<Up>", lambda e: self._move_selection(-1, extend=bool(int(e.state) & 0x0001)))
@@ -162,6 +167,8 @@ class MediaListView(ctk.CTkFrame):
         self.canvas.bind("<Motion>", self._on_motion)
         self.canvas.bind("<Leave>", self._on_leave)
         self.canvas.bind("<MouseWheel>", self._wheel)
+        self.canvas.bind("<Button-4>", lambda _e: self._hide_tooltip(), add="+")
+        self.canvas.bind("<Button-5>", lambda _e: self._hide_tooltip(), add="+")
         self.canvas.bind("<Button-4>", lambda _e: self.canvas.yview_scroll(-3, "units"))
         self.canvas.bind("<Button-5>", lambda _e: self.canvas.yview_scroll(3, "units"))
         if self._on_reorder is not None:
@@ -584,7 +591,9 @@ class MediaListView(ctk.CTkFrame):
 
     def _on_motion(self, event) -> None:
         if self._drag_active:
+            self._hide_tooltip()
             return
+        self._schedule_tooltip(event)
         row = self._row_at(event.y)
         if row != self._hover:
             self._set_hover(row)
@@ -661,9 +670,77 @@ class MediaListView(ctk.CTkFrame):
         self._cancel_drag()
 
     def _on_leave(self, _event=None) -> None:
+        self._hide_tooltip()
         if self._drag_active:
             self._cancel_drag()
         self._set_hover(None)
+
+    def _schedule_tooltip(self, event) -> None:
+        if self._tip_after is not None:
+            try:
+                self.after_cancel(self._tip_after)
+            except tk.TclError:
+                pass
+            self._tip_after = None
+        row = self._row_at(event.y)
+        item = self._items[self._visible[row]] if row is not None else None
+        key = item.uri if item is not None else None
+        if key is None:
+            self._hide_tooltip()
+            return
+        if key == self._tip_item and self._tip_window is not None:
+            return
+        self._hide_tooltip()
+        self._tip_item = key
+        root_x, root_y = int(event.x_root), int(event.y_root)
+        try:
+            self._tip_after = self.after(
+                550,
+                lambda it=item, x=root_x, y=root_y: self._show_tooltip(it, x, y),
+            )
+        except tk.TclError:
+            self._tip_after = None
+
+    def _show_tooltip(self, item: MediaItem, x: int, y: int) -> None:
+        self._tip_after = None
+        if self._tip_item != item.uri or self._tip_window is not None:
+            return
+        text = item.title + (f"\n{item.group}" if item.group else "")
+        window = tk.Toplevel(self)
+        window.overrideredirect(True)
+        try:
+            window.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        frame = tk.Frame(window, bg=theme.BORDER, bd=0)
+        frame.pack()
+        tk.Label(
+            frame, text=text, bg=theme.SURFACE_3, fg=theme.TEXT,
+            font=theme.font(11), justify="left", anchor="w",
+            wraplength=380, padx=10, pady=6,
+        ).pack(padx=1, pady=1)
+        window.update_idletasks()
+        w, h = window.winfo_reqwidth(), window.winfo_reqheight()
+        sw, sh = window.winfo_screenwidth(), window.winfo_screenheight()
+        window.geometry(
+            f"+{max(4, min(x + 14, sw - w - 4))}+{max(4, min(y + 20, sh - h - 4))}"
+        )
+        self._tip_window = window
+
+    def _hide_tooltip(self) -> None:
+        if self._tip_after is not None:
+            try:
+                self.after_cancel(self._tip_after)
+            except tk.TclError:
+                pass
+            self._tip_after = None
+        window, self._tip_window = self._tip_window, None
+        self._tip_item = None
+        if window is not None:
+            try:
+                window.destroy()
+            except tk.TclError:
+                pass
 
     def _cancel_drag(self, _event=None) -> None:
         active = self._drag_active
@@ -823,9 +900,11 @@ class MediaListView(ctk.CTkFrame):
         self._request_paint()
 
     def _wheel(self, event) -> None:
+        self._hide_tooltip()
         self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
     def _on_scroll(self, *args) -> None:
+        self._hide_tooltip()
         self.scrollbar.set(*args)
         self._request_paint()
 
@@ -834,6 +913,7 @@ class MediaListView(ctk.CTkFrame):
         self.shutdown()
 
     def shutdown(self) -> None:
+        self._hide_tooltip()
         self._cancel_drag()
         if self._paint_after is not None:
             try:

@@ -201,13 +201,17 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   is larger than its owner window (mini mode), so the normal window `×` quit
   confirmation fits cleanly.
 - YouTube downloads live in `services/downloads.py` (streaming yt-dlp process,
-  progressive single-file formats, progress via `SimpleQueue` drained in
-  `_pump()`). The right-click `PopupMenu` offers *Download video* for YouTube
-  URLs in any list; `Settings.download_dir` defaults to
-  `~/Downloads/AuroraX` and `Settings.download_quality_mode` defaults to
-  `"ask"` (`DownloadQualityDialog`), with `"youtube"` reusing
-  `youtube_quality`. `DownloadsPanel` scans the folder with `MEDIA_EXTS` and
-  confirms deletions on the Tk thread.
+  DASH video+audio merging / video-only / audio-only formats, progress via
+  `SimpleQueue` drained in `_pump()`, plus `fetch_thumbnail()`). The right-click
+  `PopupMenu` offers *Download video* for YouTube URLs in any list;
+  `Settings.download_dir` defaults to `~/Downloads/AuroraX` and
+  `Settings.download_quality_mode` defaults to `"ask"` (`DownloadOptionsDialog`
+  with thumbnail, content type and quality), with `"youtube"` reusing
+  `youtube_quality`. Active jobs live in `App._download_jobs` and render as
+  progress rows with thumbnails via `DownloadsPanel.update_progress()`.
+  `DownloadsPanel` scans the folder with `MEDIA_EXTS` and confirms deletions on
+  the Tk thread. `MediaListView` shows a hover tooltip with the full title and
+  group for truncated rows.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`

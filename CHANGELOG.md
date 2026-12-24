@@ -52,7 +52,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
   the YouTube quality setting, streaming progress in the header, downloads
   saved to `~/Downloads/AuroraX` (configurable), and a new Downloads section
   with Open Folder, play, search, Remove/Clear with confirmation, Add to
-  Playlist and Star.
+  Playlist and Star, plus persistent progress rows with thumbnails for active
+  downloads.
+- Download options dialog now shows the video thumbnail and lets you choose
+  **Video + audio**, **Video only** or **Audio only** alongside quality.
+- Hover tooltips on every list now show the full title and group of truncated
+  rows.
 - Mini-player transport is now a docked child bar inside the mini window
   instead of a floating shaped toplevel, so it moves with the window with no
   lag and no separate popup; closing uses the window's own `×`.

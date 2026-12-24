@@ -705,16 +705,20 @@ def test_download_from_context_menu_and_downloads_panel(tmp_path, monkeypatch):
             b for b in buttons if b.cget("text") == "Download video"
         )
 
-        # Ask-each-time quality dialog (mocked), then a fake successful download.
+        # Ask-each-time options dialog (mocked), then a fake successful download.
         monkeypatch.setattr(
-            dialogs.DownloadQualityDialog, "show", lambda _self: "480p"
+            "aurorax.ui.main_window.fetch_thumbnail", lambda _uri: None
+        )
+        monkeypatch.setattr(
+            dialogs.DownloadOptionsDialog, "show",
+            lambda _self: {"quality": "480p", "kind": "audio_only"},
         )
         qualities = []
-        saved = folder / "Downloaded Episode [abc12345678].mp4"
-        saved.write_bytes(b"video")
+        saved = folder / "Downloaded Episode [abc12345678].m4a"
+        saved.write_bytes(b"audio")
 
-        def fake_download(url, target, quality, *, on_progress=None):
-            qualities.append((url, str(target), quality))
+        def fake_download(url, target, quality, *, kind="video", on_progress=None):
+            qualities.append((url, str(target), quality, kind))
             if on_progress:
                 on_progress(100.0)
             return saved
@@ -728,9 +732,7 @@ def test_download_from_context_menu_and_downloads_panel(tmp_path, monkeypatch):
             app.tasks._poll()
             if qualities:
                 break
-        assert qualities == [(
-            yt.uri, str(folder), "480p",
-        )]
+        assert qualities == [(yt.uri, str(folder), "480p", "audio_only")]
         app.update_idletasks()
         app.update()
 
@@ -739,6 +741,7 @@ def test_download_from_context_menu_and_downloads_panel(tmp_path, monkeypatch):
         assert [item.title for item in downloads.list_view.items] == [
             "Downloaded Episode [abc12345678]"
         ]
+        assert not app._download_jobs  # progress row cleared on completion
 
         # Remove asks for confirmation first, then deletes the file from disk.
         monkeypatch.setattr(dialogs, "ask_yes_no", lambda *_a, **_kw: False)
@@ -749,6 +752,69 @@ def test_download_from_context_menu_and_downloads_panel(tmp_path, monkeypatch):
         downloads._remove_selected()
         assert not saved.exists()
         assert list(downloads.list_view.items) == []
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_download_progress_row_and_list_full_name_tooltip(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from types import SimpleNamespace
+
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        app._select_section("Downloads")
+        downloads = app.downloads_panel
+        app._download_jobs["1:https://youtu.be/abc"] = {
+            "title": "A Very Long Download Title That Would Otherwise Be Truncated",
+            "percent": 42.0,
+            "thumbnail": None,
+        }
+        downloads.update_progress(app._download_jobs)
+        app.update_idletasks()
+        app.update()
+        assert downloads.progress_frame.winfo_ismapped()
+        assert len(downloads._progress_rows) == 1
+        app._download_jobs.pop("1:https://youtu.be/abc")
+        downloads.update_progress(app._download_jobs)
+        assert not downloads.progress_frame.winfo_ismapped()
+
+        # Full-name tooltip appears on hover over a truncated row.
+        long_title = "A Very Long Channel Or Video Title That Definitely Does Not Fit"
+        item = __import__("aurorax.core.models", fromlist=["MediaItem"]).MediaItem.from_uri(
+            "https://example.com/long", long_title, group="Some Very Long Group Name",
+        )
+        lv = downloads.list_view
+        lv.set_items([item])
+        app.update_idletasks()
+        app.update()
+        lv._schedule_tooltip(SimpleNamespace(x=120, y=22, x_root=200, y_root=200))
+        assert lv._tip_after is not None
+        lv._tip_item = item.uri  # simulate the hover timer firing
+        lv._show_tooltip(item, 200, 200)
+        assert lv._tip_window is not None
+        label_texts = [
+            child.cget("text")
+            for child in lv._tip_window.winfo_children()[0].winfo_children()
+        ]
+        assert long_title in label_texts[0]
+        assert "Some Very Long Group Name" in label_texts[0]
+        lv._hide_tooltip()
+        assert lv._tip_window is None
     finally:
         app._on_close()
         gc.unfreeze()

@@ -30,6 +30,15 @@ def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
         "bestvideo[height<=480]+bestaudio/best[height<=480]/best"
     )
     assert "--merge-output-format" in cmd
+    audio_cmd = build_download_command(
+        "https://youtu.be/abc123", "/tmp/AuroraX", "720p", kind="audio_only",
+    )
+    assert audio_cmd[audio_cmd.index("-f") + 1] == "bestaudio[ext=m4a]/bestaudio/best"
+    assert "--merge-output-format" not in audio_cmd
+    video_cmd = build_download_command(
+        "https://youtu.be/abc123", "/tmp/AuroraX", "720p", kind="video_only",
+    )
+    assert "bestaudio" not in video_cmd[video_cmd.index("-f") + 1]
     assert cmd[cmd.index("-o") + 1] == "/tmp/AuroraX/%(title).150B [%(id)s].%(ext)s"
     assert cmd[-1] == "https://youtu.be/abc123"
 
@@ -72,6 +81,31 @@ def test_download_youtube_raises_on_failure(tmp_path, monkeypatch):
         download_youtube(
             "https://youtu.be/abc123", tmp_path, "720p", spawner=fake_popen,
         )
+
+
+def test_video_id_and_thumbnail_fetch(monkeypatch):
+    from aurorax.services.downloads import fetch_thumbnail, video_id_from_uri
+
+    assert video_id_from_uri("https://youtu.be/abc12345678") == "abc12345678"
+    assert video_id_from_uri("https://www.youtube.com/watch?v=abc12345678") == "abc12345678"
+    assert video_id_from_uri("/local/video.mp4") == ""
+
+    class FakeResponse:
+        def read(self, _n):
+            return b"jpeg-bytes"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    monkeypatch.setattr(
+        "aurorax.services.downloads.urllib.request.urlopen",
+        lambda *_a, **_kw: FakeResponse(),
+    )
+    assert fetch_thumbnail("https://youtu.be/abc12345678") == b"jpeg-bytes"
+    assert fetch_thumbnail("/local/video.mp4") is None
 
 
 def test_build_download_command_with_real_executable():
