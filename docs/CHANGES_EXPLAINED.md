@@ -920,3 +920,12 @@ Download for YouTube links) also work there.
   progress about once a second, and the row shows `Starting…` (with `…` instead
   of `0%`) while yt-dlp is still resolving the video links, so you can tell the
   difference between preparing and downloading.
+
+### Thumbnails in the Downloads list
+
+- Downloaded YouTube files previously appeared in the **Downloads** tab with
+  only a letter avatar, because the list only had a path. Since yt-dlp names
+  saved files as `Title [video_id].ext`, the Downloads tab now extracts that
+  video ID and loads the YouTube thumbnail through the same cached logo service
+  used everywhere else. Files without a YouTube ID fall back to the letter
+  avatar as before.

@@ -146,6 +146,22 @@ def test_download_youtube_raises_on_failure(tmp_path, monkeypatch):
         )
 
 
+def test_video_id_and_thumbnail_url_from_filename():
+    from aurorax.services.downloads import (
+        thumbnail_url_for_filename,
+        video_id_from_filename,
+    )
+
+    name = "Haunter vs. Kadabra ｜ FULL EPISODE 23 [9IymXcXl4fk].mp4"
+    assert video_id_from_filename(name) == "9IymXcXl4fk"
+    assert (
+        thumbnail_url_for_filename(name)
+        == "https://i.ytimg.com/vi/9IymXcXl4fk/mqdefault.jpg"
+    )
+    assert video_id_from_filename("local video [not-an-id].mp4") == ""
+    assert thumbnail_url_for_filename("local video.mp4") is None
+
+
 def test_video_id_and_thumbnail_fetch(monkeypatch):
     from aurorax.services.downloads import fetch_thumbnail, video_id_from_uri
 

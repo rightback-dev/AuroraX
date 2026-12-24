@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tkinter as tk
+from dataclasses import replace
 from pathlib import Path
 
 import customtkinter as ctk
@@ -13,6 +14,7 @@ import customtkinter as ctk
 from aurorax.config import MEDIA_EXTS
 from aurorax.core.models import MediaItem
 from aurorax.services.controller import PlayerController
+from aurorax.services.downloads import thumbnail_url_for_filename
 from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.settings import Settings
@@ -191,7 +193,14 @@ class DownloadsPanel(ctk.CTkFrame):
             self.list_view.set_items(())
             return
         paths.sort(key=lambda path: path.stat().st_mtime, reverse=True)
-        self.list_view.set_items([MediaItem.from_path(path) for path in paths])
+        items = []
+        for path in paths:
+            item = MediaItem.from_path(path)
+            logo = thumbnail_url_for_filename(path.name)
+            if logo:
+                item = replace(item, logo=logo)
+            items.append(item)
+        self.list_view.set_items(items)
 
     def _play_from(self, index: int) -> None:
         self._c.play_items(self.list_view.items, start=index)

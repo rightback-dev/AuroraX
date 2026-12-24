@@ -39,6 +39,8 @@ _NICE = None if os.name == "nt" else shutil.which("nice")
 _TIMEOUT_S = 900
 _THUMB_TIMEOUT_S = 4
 _PROGRESS_STEP = 2.0
+_FILENAME_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]")
+_THUMB_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
 
 
 class DownloadCancelled(YtDlpError):
@@ -190,12 +192,31 @@ def video_id_from_uri(uri: str) -> str:
     return key.split(":", 1)[1] if key.startswith("youtube:") else ""
 
 
+def thumbnail_url_for_video_id(video_id: str) -> str | None:
+    """Stable YouTube thumbnail URL for an 11-character video id."""
+    video_id = (video_id or "").strip()
+    return _THUMB_URL.format(video_id=video_id) if video_id else None
+
+
+def video_id_from_filename(filename: str) -> str:
+    """Extract the ``[id]`` that yt-dlp's filename template appends."""
+    match = _FILENAME_ID_RE.search(Path(filename).name)
+    return match.group(1) if match else ""
+
+
+def thumbnail_url_for_filename(filename: str) -> str | None:
+    """Thumbnail URL for a downloaded file named by our yt-dlp template."""
+    return thumbnail_url_for_video_id(video_id_from_filename(filename))
+
+
 def fetch_thumbnail(uri: str) -> bytes | None:
     """Fetch a small YouTube thumbnail (best-effort, short timeout)."""
     video_id = video_id_from_uri(uri)
     if not video_id:
         return None
-    url = f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+    url = thumbnail_url_for_video_id(video_id)
+    if not url:
+        return None
     try:
         request = urllib.request.Request(
             url, headers={"User-Agent": "AuroraX-Player/1.1"},

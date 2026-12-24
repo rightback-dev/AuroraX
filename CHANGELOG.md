@@ -66,6 +66,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Active downloads can be **paused/resumed** and **cancelled** from buttons on
   the Downloads progress row; cancelling kills the yt-dlp/ffmpeg process group,
   removes that run's partial files and moves on to the next queued video.
+- Downloaded YouTube files now show their real **thumbnail** in the Downloads
+  tab (taken from the video ID yt-dlp keeps in the filename and cached through
+  the logo service); local files without a YouTube ID keep the letter avatar.
 - Download percentage now advances live during transfers. Previously
   `--no-progress` suppressed every yt-dlp progress line, so the UI stayed at
   `0%` for the whole download; progress rows now show `Starting…` until bytes

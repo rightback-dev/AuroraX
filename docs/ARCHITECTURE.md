@@ -217,6 +217,11 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   done/error callbacks) and render as a progress row with thumbnail,
   `Starting…`/`Paused`/`x of N · K queued` detail, pause/resume and cancel
   buttons via `DownloadsPanel.update_progress()`.
+- The Downloads tab derives each local file's thumbnail from the `[video_id]`
+  suffix yt-dlp adds to saved filenames (`downloads.thumbnail_url_for_filename`)
+  and attaches it as the item's `logo`, so the shared `LogoService` caches and
+  renders the YouTube thumbnail in the list; non-matching local files keep the
+  letter placeholder.
   `DownloadsPanel` scans the folder with `MEDIA_EXTS` and confirms deletions on
   the Tk thread. `MediaListView` shows a hover tooltip with the full title and
   group for truncated rows.
