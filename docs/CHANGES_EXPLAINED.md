@@ -194,8 +194,8 @@ The YouTube tab is arranged in rows, top to bottom:
 1. Search box + Search button + Clear button.
 2. Full-width `Videos / Music / Playlists` mode switch (so all three labels
    fit at the 372 px panel width).
-3. `Play all` + Add selected + Star on the left, Copy + Refresh on the right.
-4. `Results − [number] +` on the left and `Add all` on the right.
+3. `Play all` + `Add all` + Add selected + Star grouped together.
+4. `Results − [number] +` on the left and Copy + Refresh on the right.
 5. Playlist-only row: `Save` / `Saved` + `Saved playlists` (hidden outside
    Playlists mode).
 6. `Quality` row with its five buttons.

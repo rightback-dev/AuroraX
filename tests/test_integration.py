@@ -1526,17 +1526,22 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
         assert youtube.mode_switch.get() == "Playlists"
         assert youtube.btn_save_playlist.winfo_ismapped()
         assert youtube.btn_saved.winfo_ismapped()
-        # Compact balanced toolbar rows: Play all / add / star on the left and
-        # copy / refresh on the right share one row; Results stepper + Add all
-        # share the next; playlist buttons stay on their own row.
-        assert youtube.btn_copy.master is youtube.btn_play_all.master
-        assert youtube.btn_refresh.master is youtube.btn_play_all.master
-        assert youtube.btn_add.master is youtube.limit_entry.master
+        # Idea A toolbar: Play all + Add all + Add selected + Star share one
+        # row; Results stepper + Copy + Refresh share the next; playlist
+        # buttons stay on their own row.
+        assert youtube.btn_add.master is youtube.btn_play_all.master
+        assert youtube.btn_add_one.master is youtube.btn_play_all.master
+        assert youtube.btn_star.master is youtube.btn_play_all.master
+        assert youtube.btn_copy.master is youtube.limit_entry.master
+        assert youtube.btn_refresh.master is youtube.limit_entry.master
         assert youtube.btn_save_playlist.master is youtube.playlist_row
         assert youtube.btn_saved.master is youtube.playlist_row
-        assert youtube.btn_play_all.winfo_rooty() == youtube.btn_copy.winfo_rooty()
-        assert youtube.btn_copy.winfo_rootx() > youtube.btn_star.winfo_rootx()
-        assert youtube.limit_entry.winfo_rooty() == youtube.btn_add.winfo_rooty()
+        assert youtube.btn_play_all.winfo_rooty() == youtube.btn_add.winfo_rooty()
+        assert youtube.btn_add.winfo_rootx() > youtube.btn_play_all.winfo_rootx()
+        assert youtube.btn_add_one.winfo_rootx() > youtube.btn_add.winfo_rootx()
+        assert youtube.btn_star.winfo_rootx() > youtube.btn_add_one.winfo_rootx()
+        assert youtube.limit_entry.winfo_rooty() == youtube.btn_copy.winfo_rooty()
+        assert youtube.btn_refresh.winfo_rootx() > youtube.btn_copy.winfo_rootx()
         assert (
             youtube.btn_refresh.winfo_rootx() + youtube.btn_refresh.winfo_width()
             <= youtube.winfo_rootx() + youtube.winfo_width()

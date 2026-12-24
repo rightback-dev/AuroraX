@@ -93,11 +93,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Changed
 - Mini-player mode now opens centered on the screen, and restores the saved
   full-window geometry on exit.
-- YouTube controls reflowed into compact balanced rows: the wider
-  **Videos / Music / Playlists** switch gets a full row, **Play all** + add
-  selected + star sit on the left with copy + refresh on the right, the
-  results stepper + **Add all** share the next row, and playlist-only
-  **Save** / **Saved playlists** buttons stay on their own row.
+- YouTube controls reflowed into compact rows: the wider
+  **Videos / Music / Playlists** switch gets a full row, **Play all** +
+  **Add all** + add selected + star share the next, the results stepper +
+  copy + refresh share the row below, and playlist-only **Save** /
+  **Saved playlists** buttons stay on their own row.
 - Keyboard shortcuts dialog is now scrollable with a capped height.
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
 

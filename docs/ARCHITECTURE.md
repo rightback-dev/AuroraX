@@ -250,9 +250,8 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   playlist URLs), and drills into one playlist in the same `MediaListView`
   with a back row (`← Playlists`) and breadcrumb. Save / unsave, Play all,
   Add all and right-click Download all are wired in the panel/App; the toolbar
-  groups actions into compact balanced rows (playback/selection left,
-  copy/refresh right; results stepper + Add all; playlist-only Save row).
-  Download
+  groups actions into compact rows (Play all + Add all + add selected + star;
+  results stepper + copy/refresh; playlist-only Save/Saved row). Download
   all expands the playlist on `TaskRunner` before queueing its videos through
   the normal sequential download pipeline.
 - Settings has `youtube_remember_query` (default `True`). When off, the settings
