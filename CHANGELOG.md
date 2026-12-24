@@ -46,9 +46,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   a square black backing.
 - Modals larger than their owner (e.g. quit confirmation in mini mode) now
   centre on the screen instead of overflowing the mini window.
-- Mini-player transport is now a docked child bar inside the mini window
-  instead of a floating shaped toplevel, so it moves with the window with no
-  lag and no separate popup; closing uses the window's own `×`.
+- Mini-player transport is now centred both horizontally and vertically over
+  the mini window's video area as a normal child of `VideoView`, so it moves
+  with the window with no lag and no separate popup; the idle placeholder is
+  hidden in mini mode and closing uses the window's own `×`.
 
 ### Changed
 - Keyboard shortcuts dialog is now scrollable with a capped height.
