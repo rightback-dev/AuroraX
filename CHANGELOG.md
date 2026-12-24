@@ -8,10 +8,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 - **Search the currently playing track** from the YouTube tab: a music-note
-  button beside the search box fills in the current radio/audio song and runs
-  the search. It prefers live ICY/station metadata and falls back to the local
-  audio file title, with clear status hints when nothing is playing, the track
-  has no metadata yet, or the playing item is a video/TV programme.
+  button beside the search box fills in the current radio, TV or audio song
+  and runs the search. Live ICY/station metadata is used for both radio/audio
+  and TV streams (so music channels such as RTL 102.5 work while watching TV),
+  with a fallback to the local audio file title; clear status hints appear when
+  nothing is playing, no song metadata is available yet, or a video/TV channel
+  has no live metadata.
+- YouTube toolbar **Download** and **Watch Later** buttons: download the
+  selected video(s) or playlist(s) through the existing download queue /
+  playlist expansion, and save or remove the selected result(s) from Watch
+  Later with status feedback.
 - **Rename** action for files in the **Downloads** tab (right-click → *Rename*
   or `F2`): the extension is always preserved, invalid names and existing
   destinations are rejected with themed dialogs, the list refreshes and
@@ -104,9 +110,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   full-window geometry on exit.
 - YouTube controls reflowed into compact rows: the wider
   **Videos / Music / Playlists** switch gets a full row, **Play all** +
-  **Add all** + add selected + star share the next, the results stepper +
-  copy + refresh share the row below, and playlist-only **Save** /
-  **Saved playlists** buttons stay on their own row.
+  **Add all** + add selected + star + Download share the next, the results
+  stepper + Watch Later + copy + refresh share the row below, and playlist-only
+  **Save** / **Saved playlists** buttons stay on their own row.
 - Keyboard shortcuts dialog is now scrollable with a capped height.
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
 

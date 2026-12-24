@@ -191,11 +191,12 @@ are friendlier.
 
 The YouTube tab is arranged in rows, top to bottom:
 
-1. Search box + Search button + Clear button.
+1. Search box + Search button + current-track music button + Clear button.
 2. Full-width `Videos / Music / Playlists` mode switch (so all three labels
    fit at the 372 px panel width).
-3. `Play all` + `Add all` + Add selected + Star grouped together.
-4. `Results − [number] +` on the left and Copy + Refresh on the right.
+3. `Play all` + `Add all` + Add selected + Star + Download grouped together.
+4. `Results − [number] +` on the left and Watch Later + Copy + Refresh on the
+   right.
 5. Playlist-only row: `Save` / `Saved` + `Saved playlists` (hidden outside
    Playlists mode).
 6. `Quality` row with its five buttons.
@@ -1015,7 +1016,7 @@ after resetting its filters.
 ### 11.1 Search what is playing on the YouTube tab
 
 The YouTube tab now has a small **music-note button** between **Search** and
-the clear `✕` button. Clicking it builds a search from the radio or audio
+the clear `✕` button. Clicking it builds a search from the radio, TV or audio
 track that is currently playing and runs a normal YouTube search with it.
 
 Where does the song name come from?
@@ -1023,11 +1024,14 @@ Where does the song name come from?
 - For live streams, `PlayerController.stream_title` already combines mpv's
   ICY metadata (the `Artist - Song` / `Song - Artist` tag many stations send),
   station song providers and programme metadata.
+- Live metadata also works while watching TV. For a music channel such as
+  **RTL 102.5** the station provider reads the current song even though the
+  item is a TV/video stream, so its song can be searched directly.
 - For local audio files, the file's title is used instead because there is no
   live stream tag.
-- Video/TV items and programme names are **not** treated as songs. If you are
-  watching TV, the button shows "No song information is available…" instead of
-  searching for the channel or programme name.
+- If a TV/video channel has no live metadata, the button does **not** search
+  for its channel/programme name; it shows "No song information is
+  available…" instead.
 - If nothing is playing (or playback is stopped), it says so and leaves the
   current search box and results alone.
 
@@ -1080,3 +1084,24 @@ What is deleted, and what is safe?
   `holiday.temp.mp4` is not mistaken for a leftover temporary file.
 - The Downloads list also skips temporary artefacts while a download is active,
   so only finished files appear as playable rows.
+
+
+### 11.4 Download and Watch Later buttons on the YouTube tab
+
+The YouTube tab's playback row now has a **Download** icon button (after
+Star), and its results row has a **Watch Later** bookmark button (before Copy
+and Refresh). Both act on the selected row(s):
+
+- **Download**: selected video rows go into the normal download queue
+  (quality prompt or the reused YouTube quality setting); selected playlist
+  rows are expanded in the background first, then their videos join the same
+  queue. If you select a mix of videos and playlists, both actions run. With
+  nothing selected, the status line asks you to select a video or playlist
+  first.
+- **Watch Later**: saves the selected result(s) to the Watch Later tab. If
+  every selected item is already saved there, clicking the button removes
+  them again, matching the right-click *Save for Later* action. Works for
+  videos, playlists and rows in the Saved playlists view.
+- Both buttons are disabled while the results list is empty and reuse the
+  existing download / Watch Later wiring instead of duplicating download or
+  database code.

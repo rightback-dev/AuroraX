@@ -18,8 +18,9 @@ and IPTV / internet radio streams (M3U / M3U8), all in one small app.
 ![AuroraX YouTube Playlists tab with playlist results and saved playlists](docs/screenshots/youtube.png)
 
 *AuroraX in its dark theme, browsing YouTube playlists with thumbnails,
-channel names, video counts, the 1–100 result stepper and the quality
-selector. Screenshots use demo data.*
+channel names, video counts, the 1–100 result stepper, the Play all / Add /
+Star / Download and Watch Later toolbar buttons, and the quality selector.
+Screenshots use demo data.*
 
 ## Features
 - Clean three-column workspace: a grouped navigation sidebar (collapses to a
@@ -76,9 +77,12 @@ selector. Screenshots use demo data.*
   **Save** button, reopened from **Saved playlists** across restarts, played or
   added in full, and right-clicked → **Download all**; right-click **Copy link**
   is available on every list row. The **music-note button** beside the search
-  box searches YouTube for the **currently playing radio/audio track**, using
-  live ICY / station metadata (falling back to the local audio title) and
-  showing a clear hint when nothing playable is on
+  box searches YouTube for the **currently playing radio, TV or audio track**,
+  using live ICY / station metadata (so music TV channels such as RTL 102.5
+  work too) and falling back to the local audio title; it shows a clear hint
+  when nothing playable is on or no song metadata is available yet. Toolbar
+  buttons also **Download** the selected video(s) or playlist(s) and save the
+  selection to **Watch Later**
 - **Resume playback** for local files and YouTube videos: your position is
   saved automatically and restored when you play the item again, with a
   `4:55 / 23:40` badge in the Recent tab and a right-click *Start from

@@ -452,7 +452,10 @@ class App(ctk.CTk):
                 frame, self.controller, self.settings, self.tasks, self.history, self.logos,
                 on_add_to_playlist=self._add_to_playlist,
                 on_enable_ytdl=self._enable_youtube,
-                on_saved_changed=self._refresh_watch_later, icons=icons,
+                on_saved_changed=self._refresh_watch_later,
+                on_download=self._download_items,
+                on_download_playlists=self._download_playlists,
+                on_save_later=self._save_for_later, icons=icons,
             )
             self.youtube_panel = panel
         else:

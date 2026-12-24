@@ -147,10 +147,12 @@ History schema v3 stores `guide_url` on recent/favourite rows so replays keep
 EPG metadata.
 
 The YouTube tab's music-note button uses the pure `core.metadata.track_search_query()`
-helper: for radio/audio playback (`MediaItem.kind` audio or the controller's
-`audio_only` flag) it prefers `PlayerController.stream_title` from the sources
-above and falls back to the local audio item title. Video/TV items return no
-query, so a channel/programme name is never mistaken for a song.
+helper: live `PlayerController.stream_title` metadata (from ICY, station song
+providers or EPG) is used for both radio/audio and TV streams, so a TV music
+channel like RTL 102.5 is searchable while it plays. When there is no live
+metadata, only audio playback (`MediaItem.kind` audio or the controller's
+`audio_only` flag) falls back to the local audio item title; a video/TV channel
+name alone is never mistaken for a song.
 
 ## Theming
 
@@ -266,11 +268,15 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   backed by the existing SQLite `saved_playlists` table (filtered to YouTube
   playlist URLs), and drills into one playlist in the same `MediaListView`
   with a back row (`← Playlists`) and breadcrumb. Save / unsave, Play all,
-  Add all and right-click Download all are wired in the panel/App; the toolbar
-  groups actions into compact rows (Play all + Add all + add selected + star;
-  results stepper + copy/refresh; playlist-only Save/Saved row). Download
-  all expands the playlist on `TaskRunner` before queueing its videos through
-  the normal sequential download pipeline.
+  Add all, selected **Download** / **Watch Later** buttons and right-click
+  Download all are wired in the panel/App; the toolbar groups actions into
+  compact rows (Play all + Add all + add selected + star + Download; results
+  stepper + Watch Later/copy/refresh; playlist-only Save/Saved row). The
+  Download button routes selected playlist rows through
+  `App._download_playlists` and selected videos through `App._download_items`;
+  Watch Later calls `App._save_for_later`. Download all expands the playlist
+  on `TaskRunner` before queueing its videos through the normal sequential
+  download pipeline.
 - Settings has `youtube_remember_query` (default `True`). When off, the settings
   loader, `App._apply_settings_changes()` and the YouTube panel all clear
   `youtube_last_query`; the panel neither restores nor saves a search query.

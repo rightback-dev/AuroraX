@@ -57,6 +57,9 @@ class YouTubePanel(ctk.CTkFrame):
         on_add_to_playlist=None,
         on_enable_ytdl=None,
         on_saved_changed=None,
+        on_download=None,
+        on_download_playlists=None,
+        on_save_later=None,
         icons: dict | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
@@ -68,6 +71,9 @@ class YouTubePanel(ctk.CTkFrame):
         self._on_add_to_playlist = on_add_to_playlist
         self._on_enable_ytdl = on_enable_ytdl
         self._on_saved_changed = on_saved_changed
+        self._on_download = on_download
+        self._on_download_playlists = on_download_playlists
+        self._on_save_later = on_save_later
         self._icons = icons or get_icons()
         self._mode = settings.youtube_search_mode if settings.youtube_search_mode in _MODE_BY_LABEL.values() else "videos"
         self._limit = self._clamp_limit(getattr(settings, "youtube_limit", 20))
@@ -113,7 +119,7 @@ class YouTubePanel(ctk.CTkFrame):
         self.btn_current_track = tool_button(
             toolbar, self._icons, label="", icon="music",
             command=self._search_current_track, kind="secondary",
-            tooltip_text="Search the currently playing radio / audio track",
+            tooltip_text="Search the song / track playing on radio, TV or audio",
             width=34, height=34,
         )
         self.btn_current_track.grid(row=0, column=2, padx=(5, 0))
@@ -171,6 +177,12 @@ class YouTubePanel(ctk.CTkFrame):
             tooltip_text="Add selected item(s) to Favorites", width=32, height=32,
         )
         self.btn_star.grid(row=0, column=3, padx=(4, 0))
+        self.btn_download = tool_button(
+            playback_actions, self._icons, label="", icon="download",
+            command=self._download_selected, kind="secondary",
+            tooltip_text="Download selected video(s) or playlist(s)", width=32, height=32,
+        )
+        self.btn_download.grid(row=0, column=4, padx=(4, 0))
 
         # Row 3: result quantity stepper on the left, Copy and Refresh on the
         # right. The flexible spacer keeps them apart at the 372 px panel width.
@@ -207,18 +219,24 @@ class YouTubePanel(ctk.CTkFrame):
         )
         self.btn_limit_plus.grid(row=0, column=3)
         Tooltip(self.btn_limit_plus, "Fetch more results")
+        self.btn_watch_later = tool_button(
+            actions, self._icons, label="", icon="bookmark",
+            command=self._save_selected_for_later, kind="secondary",
+            tooltip_text="Save selected item(s) to Watch Later", width=32, height=30,
+        )
+        self.btn_watch_later.grid(row=0, column=5)
         self.btn_copy = tool_button(
             actions, self._icons, label="", icon="copy",
             command=self._copy_selected, kind="secondary",
             tooltip_text="Copy selected YouTube link", width=32, height=30,
         )
-        self.btn_copy.grid(row=0, column=5)
+        self.btn_copy.grid(row=0, column=6, padx=(4, 0))
         self.btn_refresh = tool_button(
             actions, self._icons, label="", icon="refresh",
             command=self._refresh_search, kind="secondary",
             tooltip_text="Refresh current YouTube search", width=32, height=30,
         )
-        self.btn_refresh.grid(row=0, column=6, padx=(4, 0))
+        self.btn_refresh.grid(row=0, column=7, padx=(4, 0))
         # Row 4: playlist-only save toggle and saved-playlists view button.
         self.playlist_row = ctk.CTkFrame(self, fg_color="transparent")
         self.playlist_row.grid(row=4, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
@@ -377,6 +395,8 @@ class YouTubePanel(ctk.CTkFrame):
             self.btn_play_all.configure(state=state)
             self.btn_add_one.configure(state=state)
             self.btn_add.configure(state=state)
+            self.btn_download.configure(state=state)
+            self.btn_watch_later.configure(state=state)
             self.btn_copy.configure(state=state)
             self.btn_refresh.configure(state="normal" if self.search_entry.get().strip() else state)
         except tk.TclError:
@@ -648,7 +668,7 @@ class YouTubePanel(ctk.CTkFrame):
 
     def _search_current_track(self) -> None:
         if self._c.current is None or self._c.status is PlaybackStatus.STOPPED:
-            self._set_status("Nothing is playing — start a radio station or audio track first.")
+            self._set_status("Nothing is playing — start a radio, TV or audio track first.")
             return
         query = self._current_track_query()
         if not query:
@@ -765,6 +785,57 @@ class YouTubePanel(ctk.CTkFrame):
 
     def _star_selected(self) -> None:
         add_selected_to_favorites(self)
+
+    def _download_selected(self) -> None:
+        """Download selected YouTube video(s) and/or playlist(s)."""
+        selected = self.list_view.selected_items()
+        if not selected:
+            self._set_status("Select a video or playlist to download first.")
+            return
+        playlists = tuple(
+            item for item in selected if is_youtube_playlist_url(item.uri)
+        )
+        videos = tuple(
+            item for item in selected
+            if is_youtube_url(item.uri) and not is_youtube_playlist_url(item.uri)
+        )
+        if not playlists and not videos:
+            self._set_status("Select a YouTube video or playlist to download.")
+            return
+        started = False
+        if playlists and callable(self._on_download_playlists):
+            self._on_download_playlists(playlists)
+            started = True
+        if videos and callable(self._on_download):
+            self._on_download(videos)
+            started = True
+        if not started:
+            self._set_status("Downloads are not available right now.")
+            return
+        count = len(playlists) + len(videos)
+        noun = "item" if count == 1 else "items"
+        self._set_status(f"Preparing download for {count} selected {noun}…")
+
+    def _save_selected_for_later(self) -> None:
+        """Save selected result(s) to Watch Later."""
+        selected = self.list_view.selected_items()
+        if not selected:
+            self._set_status("Select a video or playlist to save for later first.")
+            return
+        if not callable(self._on_save_later):
+            self._set_status("Watch Later is not available right now.")
+            return
+        try:
+            saved = {item.uri for item in self._history.saved_playlists()}
+        except Exception:  # noqa: BLE001 - a broken DB must not break the panel
+            saved = set()
+        was_saved = all(item.uri in saved for item in selected)
+        self._on_save_later(selected)
+        noun = "item" if len(selected) == 1 else "items"
+        self._set_status(
+            f"Removed {len(selected)} {noun} from Watch Later."
+            if was_saved else f"Saved {len(selected)} {noun} to Watch Later."
+        )
 
     def _add_items_to_playlist(self, items, label: str | None = None) -> None:
         if not items or not callable(self._on_add_to_playlist):

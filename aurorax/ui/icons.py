@@ -263,6 +263,26 @@ def _music_icon(px: int = 256) -> Image.Image:
     return img
 
 
+def _download_icon(px: int = 256) -> Image.Image:
+    """Down arrow into a tray — download the selected item(s)."""
+    img = _blank(px)
+    d = ImageDraw.Draw(img)
+    d.line([(128, 42), (128, 162)], fill=_BLACK, width=20)
+    d.line([(78, 112), (128, 162), (178, 112)], fill=_BLACK, width=20, joint="curve")
+    d.line([(46, 188), (46, 218), (210, 218), (210, 188)],
+           fill=_BLACK, width=20, joint="curve")
+    return img
+
+
+def _bookmark_icon(px: int = 256) -> Image.Image:
+    """Bookmark outline — save the selected item(s) to Watch Later."""
+    img = _blank(px)
+    d = ImageDraw.Draw(img)
+    points = [(66, 38), (190, 38), (190, 222), (128, 178), (66, 222), (66, 38)]
+    d.line(points, fill=_BLACK, width=18, joint="curve")
+    return img
+
+
 def _copy_icon(px: int = 256) -> Image.Image:
     img = _blank(px)
     d = ImageDraw.Draw(img)
@@ -335,6 +355,8 @@ _GLYPHS = {
     "refresh": _refresh_icon,
     "search": _search_icon,
     "music": _music_icon,
+    "download": _download_icon,
+    "bookmark": _bookmark_icon,
 }
 
 
@@ -439,7 +461,8 @@ def load_icons(size: tuple[int, int] = (24, 24)) -> dict[str, ctk.CTkImage]:
     icons["settings"] = _make(_settings_icon(), size)
     icons["link"] = _make(_copy_icon(), size)
     for name in ("playlist", "tv", "youtube", "recent", "radio", "star", "add", "up", "down",
-                 "back", "import", "save", "remove", "trash", "refresh", "search", "music"):
+                 "back", "import", "save", "remove", "trash", "refresh", "search", "music",
+                 "download", "bookmark"):
         icons[name] = _make(_glyph(name), size)
     return icons
 

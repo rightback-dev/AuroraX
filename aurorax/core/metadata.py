@@ -78,16 +78,17 @@ def track_search_query(
 ) -> str:
     """Build a YouTube search query for the currently playing track.
 
-    Only radio/audio playback qualifies so a TV programme or video title is
-    never mistaken for a song. Live stream metadata (ICY ``Artist - Song`` /
-    ``Song - Artist``, station song providers or programme metadata) wins when
-    present; local audio files fall back to their item title.
+    Live stream metadata (ICY ``Artist - Song`` / ``Song - Artist``, station
+    song providers or EPG programme metadata) is used for both radio and TV
+    streams, so a music channel such as RTL 102.5 can be searched while it is
+    playing. When there is no live metadata, only audio playback falls back to
+    its item title; video/TV channel names are never mistaken for a song.
     """
-    if not is_audio:
-        return ""
     live = clean_stream_title(stream_title)
     if live:
         return live
+    if not is_audio:
+        return ""
     return clean_stream_title(item_title)
 
 

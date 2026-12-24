@@ -692,17 +692,31 @@ def test_youtube_searches_currently_playing_track(tmp_path, monkeypatch):
         assert youtube.search_entry.get() == "Local Song"
         assert calls[-1] == "Local Song"
 
-        # Video / TV playback is not a song and gives a clear status instead.
+        # A TV music channel with live song metadata (e.g. RTL 102.5) can be
+        # searched too, even though the item itself is a video stream.
+        tv_music = MediaItem.from_uri(
+            "https://tv.example/rtl.m3u8", "RTL 102.5 Bst(1080p)",
+            kind=MediaKind.VIDEO,
+        )
+        app.controller.queue.load([tv_music])
+        app.controller._audio_only = False
+        app.controller._stream_title = "Annalisa - Ragazza"
+        youtube._search_current_track()
+        assert youtube.search_entry.get() == "Annalisa - Ragazza"
+        assert calls[-1] == "Annalisa - Ragazza"
+
+        # A plain video/TV channel without live metadata is not searched by
+        # its channel name and gives a clear status instead.
         video = MediaItem.from_uri(
             "https://tv.example/live", "TV One", kind=MediaKind.VIDEO,
         )
         app.controller.queue.load([video])
         app.controller._audio_only = False
-        app.controller._stream_title = "Some Programme"
+        app.controller._stream_title = ""
         calls.clear()
         youtube._search_current_track()
         assert calls == []
-        assert youtube.search_entry.get() == "Local Song"
+        assert youtube.search_entry.get() == "Annalisa - Ragazza"
         assert "No song information" in youtube.status_label.cget("text")
 
         app.controller._status = PlaybackStatus.STOPPED
@@ -1812,6 +1826,8 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
         assert youtube.btn_add.master is youtube.btn_play_all.master
         assert youtube.btn_add_one.master is youtube.btn_play_all.master
         assert youtube.btn_star.master is youtube.btn_play_all.master
+        assert youtube.btn_download.master is youtube.btn_play_all.master
+        assert youtube.btn_watch_later.master is youtube.limit_entry.master
         assert youtube.btn_copy.master is youtube.limit_entry.master
         assert youtube.btn_refresh.master is youtube.limit_entry.master
         assert youtube.btn_save_playlist.master is youtube.playlist_row
@@ -1820,8 +1836,15 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
         assert youtube.btn_add.winfo_rootx() > youtube.btn_play_all.winfo_rootx()
         assert youtube.btn_add_one.winfo_rootx() > youtube.btn_add.winfo_rootx()
         assert youtube.btn_star.winfo_rootx() > youtube.btn_add_one.winfo_rootx()
+        assert youtube.btn_download.winfo_rootx() > youtube.btn_star.winfo_rootx()
         assert youtube.limit_entry.winfo_rooty() == youtube.btn_copy.winfo_rooty()
+        assert youtube.btn_watch_later.winfo_rooty() == youtube.btn_copy.winfo_rooty()
+        assert youtube.btn_copy.winfo_rootx() > youtube.btn_watch_later.winfo_rootx()
         assert youtube.btn_refresh.winfo_rootx() > youtube.btn_copy.winfo_rootx()
+        assert (
+            youtube.btn_download.winfo_rootx() + youtube.btn_download.winfo_width()
+            <= youtube.winfo_rootx() + youtube.winfo_width()
+        )
         assert (
             youtube.btn_refresh.winfo_rootx() + youtube.btn_refresh.winfo_width()
             <= youtube.winfo_rootx() + youtube.winfo_width()
@@ -1900,6 +1923,31 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
                     yield child
                 yield from buttons_in(child)
 
+        # Toolbar buttons work on the selection: Watch Later toggles and
+        # Download routes playlists to the playlist downloader.
+        youtube.list_view.reveal_index(0)
+        youtube.btn_watch_later.invoke()
+        assert app.history.is_playlist_saved(first.uri) is True
+        assert "Saved 1 item to Watch Later" in youtube.status_label.cget("text")
+        youtube.btn_watch_later.invoke()
+        assert app.history.is_playlist_saved(first.uri) is False
+        assert "Removed 1 item from Watch Later" in youtube.status_label.cget("text")
+
+        original_download_playlists = youtube._on_download_playlists
+        original_download_videos = youtube._on_download
+        downloaded_playlists = []
+        downloaded_videos = []
+        youtube._on_download_playlists = lambda items: downloaded_playlists.append(tuple(items))
+        youtube._on_download = lambda items: downloaded_videos.append(tuple(items))
+        try:
+            youtube.list_view.reveal_index(0)
+            youtube.btn_download.invoke()
+            assert downloaded_playlists == [(youtube.list_view.items[0],)]
+            assert downloaded_videos == []
+        finally:
+            youtube._on_download_playlists = original_download_playlists
+            youtube._on_download = original_download_videos
+
         youtube.list_view.reveal_index(0)
         youtube._toggle_saved_playlist()
         assert app.history.is_playlist_saved(first.uri) is True
@@ -1958,6 +2006,16 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
         assert [i.title for i in youtube.list_view.items] == [
             "Playlist Video One", "Playlist Video Two",
         ]
+
+        # Downloading selected videos inside a playlist calls the video action.
+        downloaded_playlists.clear()
+        downloaded_videos.clear()
+        youtube._on_download_playlists = lambda items: downloaded_playlists.append(tuple(items))
+        youtube._on_download = lambda items: downloaded_videos.append(tuple(items))
+        youtube.list_view.reveal_index(1)
+        youtube.btn_download.invoke()
+        assert downloaded_videos == [(videos[1],)]
+        assert downloaded_playlists == []
 
         youtube._back_to_playlists()
         app.update_idletasks()
