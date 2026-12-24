@@ -20,7 +20,12 @@ from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS
 from aurorax.core.models import MediaItem, PlaybackStatus, is_stream_uri
 from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
 from aurorax.services.controller import PlayerController
-from aurorax.services.downloads import download_youtube, fetch_thumbnail
+from aurorax.services.downloads import (
+    DownloadCancelled,
+    DownloadControl,
+    download_youtube,
+    fetch_thumbnail,
+)
 from aurorax.services.epg import EpgService
 from aurorax.services.logos import LogoService
 from aurorax.services.now_playing import NowPlayingService
@@ -422,6 +427,8 @@ class App(ctk.CTk):
             panel = DownloadsPanel(
                 frame, self.controller, self.settings, self.history, self.logos,
                 on_add_to_playlist=self._add_to_playlist, icons=icons,
+                on_pause_download=self._toggle_pause_download,
+                on_cancel_download=self._cancel_download,
             )
             self.downloads_panel = panel
             panel.update_progress(self._download_jobs)
@@ -1026,9 +1033,11 @@ class App(ctk.CTk):
         self._download_active = job_id
         self._download_jobs.clear()
         thumb = task.get("thumb")
+        control = DownloadControl()
         self._download_jobs[job_id] = {
             "title": item.title, "percent": 0.0, "thumbnail": thumb,
-            "index": index, "total": total,
+            "index": index, "total": total, "control": control,
+            "paused": False, "started": False,
         }
         if thumb is not None:
             self._download_thumbs[job_id] = thumb
@@ -1037,17 +1046,21 @@ class App(ctk.CTk):
         self._download_status(prefix + item.title)
 
         def work():
+            if control.cancelled:
+                raise DownloadCancelled("Download cancelled.")
             if thumb is None:
                 data = fetch_thumbnail(item.uri)
-                if data:
+                if data and not control.cancelled:
                     self._download_thumb_results.put((job_id, data))
+            if control.cancelled:
+                raise DownloadCancelled("Download cancelled.")
 
             def on_progress(percent: float) -> None:
                 self._download_progress.put((job_id, percent))
 
             return download_youtube(
                 item.uri, task["folder"], task["quality"],
-                kind=task["kind"], on_progress=on_progress,
+                kind=task["kind"], on_progress=on_progress, control=control,
             )
 
         self.tasks.submit(
@@ -1055,6 +1068,45 @@ class App(ctk.CTk):
             lambda path: self._on_download_done(path, job_id, index, total),
             lambda exc: self._on_download_failed(exc, item.title, job_id),
         )
+
+    def _toggle_pause_download(self, job_id: str) -> None:
+        """Pause or resume the active download process."""
+        job = self._download_jobs.get(job_id)
+        if job is None or job.get("cancelling"):
+            return
+        control = job.get("control")
+        if control is None:
+            return
+        if control.paused:
+            control.resume()
+            self._download_status(f"Resumed: {job['title']}")
+        else:
+            control.pause()
+            self._download_status(f"Paused: {job['title']}")
+        self._sync_download_progress()
+
+    def _cancel_download(self, job_id: str) -> None:
+        """Cancel the active download (partial files are cleaned up)."""
+        job = self._download_jobs.get(job_id)
+        if job is None or job.get("cancelling"):
+            return
+        job["cancelling"] = True
+        control = job.get("control")
+        if control is None:
+            self._on_download_cancelled(job_id, job["title"])
+            return
+        control.cancel()
+        self._download_status(f"Cancelling: {job['title']}")
+        self._sync_download_progress()
+
+    def _on_download_cancelled(self, job_id: str, title: str) -> None:
+        if self._download_active == job_id:
+            self._download_active = None
+        self._download_jobs.pop(job_id, None)
+        self._download_thumbs.pop(job_id, None)
+        self._sync_download_progress()
+        self._download_status(f"Cancelled: {title}")
+        self._start_next_download()
 
     def _on_download_done(self, path, job_id: str, index: int, total: int) -> None:
         if self._download_active == job_id:
@@ -1070,6 +1122,9 @@ class App(ctk.CTk):
         self._start_next_download()
 
     def _on_download_failed(self, exc: Exception, title: str, job_id: str) -> None:
+        if isinstance(exc, DownloadCancelled):
+            self._on_download_cancelled(job_id, title)
+            return
         if self._download_active == job_id:
             self._download_active = None
         self._download_jobs.pop(job_id, None)
@@ -1089,12 +1144,22 @@ class App(ctk.CTk):
         active = self._download_jobs.get(self._download_active or "")
         if active is not None:
             parts = []
-            total = int(active.get("total", 1))
-            if total > 1:
-                parts.append(f"{int(active.get('index', 1))} of {total}")
-            queued = len(self._download_queue)
-            if queued:
-                parts.append(f"{queued} queued")
+            if active.get("cancelling"):
+                parts.append("Cancelling…")
+            else:
+                control = active.get("control")
+                paused = bool(control is not None and control.paused)
+                active["paused"] = paused
+                if paused:
+                    parts.append("Paused")
+                elif not active.get("started"):
+                    parts.append("Starting…")
+                total = int(active.get("total", 1))
+                if total > 1:
+                    parts.append(f"{int(active.get('index', 1))} of {total}")
+                queued = len(self._download_queue)
+                if queued:
+                    parts.append(f"{queued} queued")
             active["detail"] = " · ".join(parts)
         downloads = self._panels.get("Downloads")
         if downloads is not None:
@@ -1125,8 +1190,10 @@ class App(ctk.CTk):
             if job is None:
                 continue
             job["percent"] = percent
+            job["started"] = True
             changed = True
-            status = f"Downloading: {job['title']} · {percent:.0f}%"
+            if not job.get("paused") and not job.get("cancelling"):
+                status = f"Downloading: {job['title']} · {percent:.0f}%"
         while True:
             try:
                 job_id, data = self._download_thumb_results.get_nowait()

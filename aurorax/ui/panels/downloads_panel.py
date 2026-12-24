@@ -29,7 +29,7 @@ class DownloadsPanel(ctk.CTkFrame):
     def __init__(
         self, master, controller: PlayerController, settings: Settings,
         history: HistoryStore, logos: LogoService, *, on_add_to_playlist=None,
-        icons: dict | None = None,
+        icons: dict | None = None, on_pause_download=None, on_cancel_download=None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._c = controller
@@ -37,6 +37,8 @@ class DownloadsPanel(ctk.CTkFrame):
         self._history = history
         self._on_add_to_playlist = on_add_to_playlist
         self._icons = icons or get_icons()
+        self._on_pause_download = on_pause_download
+        self._on_cancel_download = on_cancel_download
 
         self.grid_rowconfigure(2, weight=1)
         self.grid_columnconfigure(0, weight=1)
@@ -83,11 +85,27 @@ class DownloadsPanel(ctk.CTkFrame):
                     corner_radius=10, border_width=1, border_color=theme.BORDER,
                 )
                 card.pack(fill="x", pady=(0, 4))
+                cancel_btn = None
+                if callable(self._on_cancel_download):
+                    cancel_btn = tool_button(
+                        card, self._icons, icon="stop", width=28, height=28,
+                        tooltip_text="Cancel download",
+                        command=lambda k=key: self._on_cancel_download(k),
+                    )
+                    cancel_btn.pack(side="right", padx=(2, 6))
+                pause_btn = None
+                if callable(self._on_pause_download):
+                    pause_btn = tool_button(
+                        card, self._icons, icon="pause", width=28, height=28,
+                        tooltip_text="Pause / resume download",
+                        command=lambda k=key: self._on_pause_download(k),
+                    )
+                    pause_btn.pack(side="right", padx=(4, 0))
                 pct_label = ctk.CTkLabel(
                     card, text="", width=44, height=20, anchor="e",
                     font=theme.font(10), text_color=theme.TEXT_MUTED,
                 )
-                pct_label.pack(side="right", padx=(0, 8))
+                pct_label.pack(side="right", padx=(0, 4))
                 info = ctk.CTkFrame(card, fg_color="transparent")
                 info.pack(side="left", fill="x", expand=True, padx=(8, 4), pady=6)
                 title = str(job.get("title", "Download"))
@@ -103,8 +121,23 @@ class DownloadsPanel(ctk.CTkFrame):
                 row = {
                     "card": card, "info": info, "bar": bar,
                     "pct": pct_label, "thumb": None, "detail": None,
+                    "pause_btn": pause_btn, "cancel_btn": cancel_btn,
                 }
                 self._progress_rows[key] = row
+            if row["pause_btn"] is not None:
+                icon = self._icons.get("play" if job.get("paused") else "pause")
+                state = "disabled" if job.get("cancelling") else "normal"
+                if icon is not None:
+                    try:
+                        row["pause_btn"].configure(image=icon, state=state)
+                    except tk.TclError:
+                        pass
+            if row["cancel_btn"] is not None:
+                state = "disabled" if job.get("cancelling") else "normal"
+                try:
+                    row["cancel_btn"].configure(state=state)
+                except tk.TclError:
+                    pass
             thumb = job.get("thumbnail")
             if thumb is not None and row["thumb"] is None:
                 label = ctk.CTkLabel(
@@ -126,7 +159,8 @@ class DownloadsPanel(ctk.CTkFrame):
                 row["detail"].destroy()
                 row["detail"] = None
             row["bar"].set(percent / 100.0)
-            row["pct"].configure(text=f"{percent:.0f}%")
+            started = bool(job.get("started", True)) or percent > 0
+            row["pct"].configure(text=f"{percent:.0f}%" if started else "…")
         if self._progress_rows:
             self.progress_frame.grid()
         else:

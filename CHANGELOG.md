@@ -63,6 +63,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
   stays scrollable and only the current download occupies the progress area.
   Thumbnails in the options dialog and progress row now render at full size
   instead of being clipped to the default label height.
+- Active downloads can be **paused/resumed** and **cancelled** from buttons on
+  the Downloads progress row; cancelling kills the yt-dlp/ffmpeg process group,
+  removes that run's partial files and moves on to the next queued video.
+- Download percentage now advances live during transfers. Previously
+  `--no-progress` suppressed every yt-dlp progress line, so the UI stayed at
+  `0%` for the whole download; progress rows now show `Starting…` until bytes
+  begin flowing.
 - Mini-player transport is now a docked child bar inside the mini window
   instead of a floating shaped toplevel, so it moves with the window with no
   lag and no separate popup; closing uses the window's own `×`.

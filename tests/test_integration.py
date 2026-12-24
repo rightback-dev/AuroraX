@@ -717,7 +717,9 @@ def test_download_from_context_menu_and_downloads_panel(tmp_path, monkeypatch):
         saved = folder / "Downloaded Episode [abc12345678].m4a"
         saved.write_bytes(b"audio")
 
-        def fake_download(url, target, quality, *, kind="video", on_progress=None):
+        def fake_download(
+            url, target, quality, *, kind="video", on_progress=None, control=None,
+        ):
             qualities.append((url, str(target), quality, kind))
             if on_progress:
                 on_progress(100.0)
@@ -792,7 +794,9 @@ def test_multiple_downloads_run_one_at_a_time(tmp_path, monkeypatch):
     active = 0
     max_active = 0
 
-    def fake_download(url, target, quality, *, kind="video", on_progress=None):
+    def fake_download(
+        url, target, quality, *, kind="video", on_progress=None, control=None,
+    ):
         nonlocal active, max_active
         with lock:
             active += 1
@@ -849,7 +853,9 @@ def test_multiple_downloads_run_one_at_a_time(tmp_path, monkeypatch):
         app.update_idletasks()
         app.update()
         progress = app.downloads_panel._progress_rows[app._download_active]
-        assert progress["detail"].cget("text") == "1 of 3 · 2 queued"
+        detail = progress["detail"].cget("text")
+        assert "Starting…" in detail
+        assert "1 of 3" in detail and "2 queued" in detail
 
         release_first.set()
         for _ in range(200):
@@ -869,6 +875,132 @@ def test_multiple_downloads_run_one_at_a_time(tmp_path, monkeypatch):
         assert not app.downloads_panel.progress_frame.winfo_ismapped()
     finally:
         release_first.set()
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_pause_and_cancel_active_download(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import threading
+    import time
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.services.downloads import DownloadCancelled
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    monkeypatch.setattr(
+        "aurorax.storage.settings.Settings.effective_download_dir",
+        property(lambda _self: folder),
+    )
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+
+    lock = threading.Lock()
+    first_started = threading.Event()
+    controls = []
+    started: list[str] = []
+
+    def fake_download(
+        url, target, quality, *, kind="video", on_progress=None, control=None,
+    ):
+        with lock:
+            controls.append(control)
+            started.append(url)
+            number = len(started)
+        if number == 1:
+            first_started.set()
+            while not control.cancelled:
+                time.sleep(0.005)
+            raise DownloadCancelled("Download cancelled.")
+        saved = folder / f"video{number}.mp4"
+        saved.write_bytes(b"video")
+        return saved
+
+    errors = []
+    try:
+        monkeypatch.setattr("aurorax.ui.main_window.fetch_thumbnail", lambda _u: None)
+        monkeypatch.setattr("aurorax.ui.main_window.download_youtube", fake_download)
+        monkeypatch.setattr(
+            dialogs.DownloadOptionsDialog, "show",
+            lambda _self: {"quality": "720p", "kind": "video"},
+        )
+        monkeypatch.setattr(
+            dialogs, "show_error", lambda *args, **kwargs: errors.append(args)
+        )
+        app.update_idletasks()
+        app.update()
+        videos = tuple(
+            MediaItem.from_uri(
+                f"https://youtu.be/cancel1234{n}", f"Episode {n}",
+                kind=MediaKind.VIDEO,
+            )
+            for n in range(2)
+        )
+        app._download_items(videos)
+        for _ in range(100):
+            if first_started.is_set():
+                break
+            time.sleep(0.01)
+            app.tasks._poll()
+        assert first_started.is_set()
+        app._select_section("Downloads")
+        app.update_idletasks()
+        app.update()
+        job_id = app._download_active
+        row = app.downloads_panel._progress_rows[job_id]
+        assert row["pause_btn"] is not None
+        assert row["cancel_btn"] is not None
+
+        row["pause_btn"].invoke()
+        app.update_idletasks()
+        app.update()
+        assert controls[0].paused is True
+        assert app._download_jobs[job_id]["paused"] is True
+        assert row["detail"].cget("text").startswith("Paused")
+
+        row["pause_btn"].invoke()
+        app.update_idletasks()
+        app.update()
+        assert controls[0].paused is False
+        assert app._download_jobs[job_id]["paused"] is False
+
+        row["cancel_btn"].invoke()
+        app.update_idletasks()
+        app.update()
+        assert controls[0].cancelled is True
+        assert app._download_jobs[job_id]["cancelling"] is True
+
+        for _ in range(200):
+            time.sleep(0.01)
+            app.tasks._poll()
+            if len(started) == 2 and not app._download_jobs:
+                break
+        assert started == [videos[0].uri, videos[1].uri]
+        assert len(controls) == 2
+        assert controls[0] is not controls[1]
+        assert not errors  # cancelling is not reported as an error dialog
+        app.update_idletasks()
+        app.update()
+        assert not app.downloads_panel._progress_rows
+        assert not app._download_jobs
+        assert app._download_active is None
+    finally:
+        with lock:
+            for control in controls:
+                if control is not None:
+                    control.cancel()
         app._on_close()
         gc.unfreeze()
 

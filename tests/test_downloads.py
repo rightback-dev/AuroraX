@@ -3,7 +3,12 @@ import io
 
 import pytest
 
-from aurorax.services.downloads import build_download_command, download_youtube
+from aurorax.services.downloads import (
+    DownloadCancelled,
+    DownloadControl,
+    build_download_command,
+    download_youtube,
+)
 from aurorax.services.ytdlp import YtDlpError
 
 
@@ -15,6 +20,9 @@ class FakeProcess:
 
     def wait(self, timeout=None):
         return self._code
+
+    def terminate(self):
+        pass
 
 
 def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
@@ -30,6 +38,8 @@ def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
         "bestvideo[height<=480]+bestaudio/best[height<=480]/best"
     )
     assert "--merge-output-format" in cmd
+    assert "--no-progress" not in cmd
+    assert "--progress" in cmd
     audio_cmd = build_download_command(
         "https://youtu.be/abc123", "/tmp/AuroraX", "720p", kind="audio_only",
     )
@@ -71,6 +81,59 @@ def test_download_youtube_streams_progress_and_returns_file(tmp_path, monkeypatc
     assert result == target
     assert captured and captured[0][-1] == "https://youtu.be/abc123"
     assert progress == [0.0, 50.0, 100.0]
+
+
+def test_download_control_pause_resume_cancel(monkeypatch):
+    import os
+    import signal
+
+    if os.name != "posix":
+        pytest.skip("POSIX process-group signals only")
+    from aurorax.services import downloads
+
+    calls = []
+    monkeypatch.setattr(downloads.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(downloads.os, "killpg", lambda pgid, sig: calls.append((pgid, sig)))
+
+    class Proc:
+        pid = 4242
+
+    control = DownloadControl()
+    control.attach(Proc())
+    assert control.pause() is True
+    assert control.paused is True
+    assert control.pause() is False
+    assert control.resume() is True
+    assert control.paused is False
+    assert control.resume() is False
+    assert control.pause() is True
+    assert control.cancel() is True
+    assert control.cancelled is True
+    assert not control.paused
+    assert control.pause() is False
+    assert control.cancel() is False
+    assert calls == [
+        (4242, signal.SIGSTOP),
+        (4242, signal.SIGCONT),
+        (4242, signal.SIGSTOP),
+        (4242, signal.SIGKILL),
+    ]
+
+
+def test_download_youtube_cancel_cleans_partial_files(tmp_path):
+    control = DownloadControl()
+    control.cancel()
+
+    def fake_popen(_command):
+        (tmp_path / "video.f137.mp4.part").write_bytes(b"partial")
+        return FakeProcess([], code=-9)
+
+    with pytest.raises(DownloadCancelled):
+        download_youtube(
+            "https://youtu.be/abc123", tmp_path, "720p",
+            control=control, spawner=fake_popen,
+        )
+    assert not list(tmp_path.iterdir())
 
 
 def test_download_youtube_raises_on_failure(tmp_path, monkeypatch):

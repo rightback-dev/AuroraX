@@ -9,8 +9,10 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Callable
@@ -36,6 +38,148 @@ _CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.star
 _NICE = None if os.name == "nt" else shutil.which("nice")
 _TIMEOUT_S = 900
 _THUMB_TIMEOUT_S = 4
+_PROGRESS_STEP = 2.0
+
+
+class DownloadCancelled(YtDlpError):
+    """Raised when the user cancels a running download."""
+
+    log_quiet = True
+
+
+def _process_pid(process) -> int | None:
+    pid = getattr(process, "pid", None)
+    return pid if isinstance(pid, int) and pid > 0 else None
+
+
+def _signal_process(pid: int, sig: int) -> None:
+    """Send a POSIX signal to the process group when it owns one."""
+    try:
+        if os.getpgid(pid) == pid:
+            os.killpg(pid, sig)
+        else:
+            os.kill(pid, sig)
+    except OSError:
+        pass
+
+
+def _windows_suspend(pid: int, suspend: bool) -> None:
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x0800, False, pid)  # PROCESS_SUSPEND_RESUME
+        if not handle:
+            return
+        try:
+            func = ctypes.windll.ntdll.NtSuspendProcess if suspend else ctypes.windll.ntdll.NtResumeProcess
+            func(handle)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - best-effort OS control
+        log.debug("could not %s download process %s", "suspend" if suspend else "resume", pid, exc_info=True)
+
+
+def _pause_process(process, paused: bool) -> None:
+    pid = _process_pid(process)
+    if pid is None:
+        return
+    if os.name == "posix":
+        _signal_process(pid, signal.SIGSTOP if paused else signal.SIGCONT)
+    elif sys.platform.startswith("win"):
+        _windows_suspend(pid, paused)
+
+
+def _kill_process(process) -> None:
+    pid = _process_pid(process)
+    if pid is None:
+        terminate = getattr(process, "terminate", None)
+        if callable(terminate):
+            try:
+                terminate()
+            except OSError:
+                pass
+        return
+    if os.name == "posix":
+        _signal_process(pid, signal.SIGKILL)
+    elif sys.platform.startswith("win"):
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=_CREATIONFLAGS, timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            try:
+                process.kill()
+            except OSError:
+                pass
+    else:
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
+class DownloadControl:
+    """Thread-safe pause/resume/cancel handle for one running download."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._process = None
+        self._paused = False
+        self._cancelled = False
+
+    @property
+    def paused(self) -> bool:
+        with self._lock:
+            return self._paused
+
+    @property
+    def cancelled(self) -> bool:
+        with self._lock:
+            return self._cancelled
+
+    def attach(self, process) -> None:
+        with self._lock:
+            self._process = process
+            paused = self._paused
+            cancelled = self._cancelled
+        if cancelled:
+            _kill_process(process)
+        elif paused:
+            _pause_process(process, True)
+
+    def pause(self) -> bool:
+        with self._lock:
+            if self._cancelled or self._paused:
+                return False
+            self._paused = True
+            process = self._process
+        if process is not None:
+            _pause_process(process, True)
+        return True
+
+    def resume(self) -> bool:
+        with self._lock:
+            if not self._paused:
+                return False
+            self._paused = False
+            process = self._process
+        if process is not None:
+            _pause_process(process, False)
+        return True
+
+    def cancel(self) -> bool:
+        with self._lock:
+            if self._cancelled:
+                return False
+            self._cancelled = True
+            self._paused = False
+            process = self._process
+        if process is not None:
+            _kill_process(process)
+        return True
 
 
 def video_id_from_uri(uri: str) -> str:
@@ -91,7 +235,8 @@ def build_download_command(
         "--no-playlist",
         "--newline",
         "--no-warnings",
-        "--no-progress",
+        "--progress",
+        "--progress-delta", "1",
         "--print", "after_move:filepath",
         "-f", download_format(quality, kind),
     ]
@@ -101,6 +246,16 @@ def build_download_command(
     return command
 
 
+def _new_files(target_dir: Path, before: set[str]) -> list[Path]:
+    try:
+        return [
+            path for path in target_dir.iterdir()
+            if path.is_file() and path.name not in before
+        ]
+    except OSError:
+        return []
+
+
 def download_youtube(
     url: str,
     folder: str | Path,
@@ -108,13 +263,16 @@ def download_youtube(
     *,
     kind: str = "video",
     on_progress: Callable[[float], None] | None = None,
+    control: DownloadControl | None = None,
     spawner: Callable[[list[str]], subprocess.Popen] | None = None,
 ) -> Path:
     """Download ``url`` into ``folder`` and return the saved file's path.
 
     ``kind`` is ``"video"`` (merged video + audio), ``"video_only"`` or
     ``"audio_only"``. ``on_progress`` receives a percentage (0–100) as yt-dlp
-    reports it. ``spawner`` lets unit tests inject a fake process.
+    reports it. ``control`` lets the caller pause/resume/cancel the subprocess;
+    cancelling raises ``DownloadCancelled`` and removes this run's partial
+    files. ``spawner`` lets unit tests inject a fake process.
     """
     target_dir = Path(folder).expanduser()
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -126,11 +284,25 @@ def download_youtube(
     lines: list[str] = []
     last_progress = -5.0
     try:
-        process = (spawner or (lambda cmd: subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace",
-            creationflags=_CREATIONFLAGS,
-        )))(command)
+        if control is not None and control.cancelled:
+            raise DownloadCancelled("Download cancelled.")
+        if spawner is None:
+            popen_kwargs = {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.STDOUT,
+                "text": True,
+                "encoding": "utf-8",
+                "errors": "replace",
+                "creationflags": _CREATIONFLAGS,
+            }
+            if os.name == "posix":
+                # Own process group so pause/cancel reaches ffmpeg too.
+                popen_kwargs["start_new_session"] = True
+            process = subprocess.Popen(command, **popen_kwargs)
+        else:
+            process = spawner(command)
+        if control is not None:
+            control.attach(process)
         assert process.stdout is not None
         for raw in process.stdout:
             line = raw.strip()
@@ -140,10 +312,19 @@ def download_youtube(
             match = _PROGRESS_RE.search(line)
             if match and on_progress is not None:
                 percent = float(match.group(1))
-                if percent - last_progress >= 5 or percent >= 100:
+                if percent - last_progress >= _PROGRESS_STEP or percent >= 100:
                     last_progress = percent
                     on_progress(percent)
         code = process.wait(timeout=_TIMEOUT_S)
+        if control is not None and control.cancelled and code != 0:
+            raise DownloadCancelled("Download cancelled.")
+    except DownloadCancelled:
+        for path in _new_files(target_dir, before):
+            try:
+                path.unlink()
+            except OSError as exc:
+                log.debug("could not remove cancelled download file %s: %s", path, exc)
+        raise
     except FileNotFoundError as exc:
         raise YtDlpError("yt-dlp was not found on this system.") from exc
     except subprocess.TimeoutExpired as exc:
@@ -164,10 +345,7 @@ def download_youtube(
         if candidate.is_absolute() and candidate.is_file():
             return candidate
     # Fallback: newest new file in the folder (or a matching previously downloaded one).
-    new_files = [
-        path for path in target_dir.iterdir()
-        if path.is_file() and path.name not in before
-    ]
+    new_files = _new_files(target_dir, before)
     if new_files:
         return max(new_files, key=lambda path: path.stat().st_mtime)
     raise YtDlpError("yt-dlp finished without producing a file.")

@@ -37,7 +37,8 @@ class TaskRunner:
             try:
                 self._results.put((on_done, work()))
             except Exception as exc:  # noqa: BLE001 - reported back to the UI thread
-                log.exception("background task failed")
+                if not getattr(exc, "log_quiet", False):
+                    log.exception("background task failed")
                 self._results.put((on_error, exc))
 
         threading.Thread(target=target, daemon=True).start()

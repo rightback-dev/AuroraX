@@ -905,3 +905,18 @@ Download for YouTube links) also work there.
 - The thumbnail images in the download options dialog and progress rows are
   now sized to their full 160×90 / 64×36 resolution (CustomTkinter labels
   otherwise default to 28 px tall and clip them).
+
+### Pause, resume and cancel downloads (and why 0% could sit still)
+
+- While a download is active, its row in the **Downloads** tab now has two
+  buttons: **Pause/Resume** (the icon flips between pause and play) and
+  **Cancel** (the square stop button). Pausing suspends the yt-dlp/ffmpeg
+  process immediately so it stops using bandwidth; resuming continues from the
+  same spot. Cancelling stops it, deletes the partial files created by that
+  attempt, and starts the next queued video if there is one.
+- The percentage used to stay at **0%** for the whole download because the
+  internal yt-dlp command was launched with `--no-progress`, which silenced
+  every progress line the app was parsing. That flag is gone; yt-dlp now emits
+  progress about once a second, and the row shows `Starting…` (with `…` instead
+  of `0%`) while yt-dlp is still resolving the video links, so you can tell the
+  difference between preparing and downloading.

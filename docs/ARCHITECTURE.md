@@ -201,16 +201,22 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   is larger than its owner window (mini mode), so the normal window `×` quit
   confirmation fits cleanly.
 - YouTube downloads live in `services/downloads.py` (streaming yt-dlp process,
-  DASH video+audio merging / video-only / audio-only formats, progress via
-  `SimpleQueue` drained in `_pump()`, plus `fetch_thumbnail()`). The right-click
+  DASH video+audio merging / video-only / audio-only formats, live progress
+  via `SimpleQueue` drained in `_pump()`, plus `fetch_thumbnail()`).
+  `DownloadControl` exposes thread-safe `pause()`/`resume()`/`cancel()` for
+  the running subprocess (`SIGSTOP`/`SIGCONT`/`SIGKILL` on its own POSIX process
+  group, `NtSuspendProcess`/`taskkill` on Windows); cancelling raises
+  `DownloadCancelled` (logged quietly by `TaskRunner`) and removes partial
+  files. The right-click
   `PopupMenu` offers *Download video* for YouTube URLs in any list;
   `Settings.download_dir` defaults to `~/Downloads/AuroraX` and
   `Settings.download_quality_mode` defaults to `"ask"` (`DownloadOptionsDialog`
   with thumbnail, content type and quality), with `"youtube"` reusing
   `youtube_quality`. Active jobs live in `App._download_jobs` (one at a time;
   `App._download_queue` is a FIFO drained by `_start_next_download()` from the
-  done/error callbacks) and render as a progress row with thumbnail and
-  `x of N · K queued` detail via `DownloadsPanel.update_progress()`.
+  done/error callbacks) and render as a progress row with thumbnail,
+  `Starting…`/`Paused`/`x of N · K queued` detail, pause/resume and cancel
+  buttons via `DownloadsPanel.update_progress()`.
   `DownloadsPanel` scans the folder with `MEDIA_EXTS` and confirms deletions on
   the Tk thread. `MediaListView` shows a hover tooltip with the full title and
   group for truncated rows.

@@ -45,7 +45,8 @@ stepper and the quality selector. Screenshots use demo data.*
   quality each time (default) or reuse the YouTube playback quality, pick
   Video + audio / Video only / Audio only with the video thumbnail, follow
   progress in the header and in persistent progress rows (batches download
-  one at a time in a queue), and manage saved files in the **Downloads** tab
+  one at a time in a queue, with pause/resume and cancel controls), and
+  manage saved files in the **Downloads** tab
   (play, search, Open Folder, Remove / Clear with confirmation, Add to
   Playlist, Star)
 - **Drag & drop** media files, M3U playlists or stream URLs onto the window to
