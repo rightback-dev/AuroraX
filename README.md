@@ -36,9 +36,9 @@ selector. Screenshots use demo data.*
   right-click context menu with Add to Playlist, Star, Save for Later, Copy
   link, Download and Remove
 - **Mini player** (**Mini** button or `Ctrl+Shift+M`): shrink AuroraX to a
-  340×230 always-on-top window at the full window's current position (clamped
-  to the screen) with a compact transport bar, so you can keep watching while
-  you work; exiting restores the previous window geometry
+  340×230 always-on-top window centered on the screen with a compact transport
+  bar, so you can keep watching while you work; exiting restores the previous
+  window geometry
 - **Up Next** queue view (**Queue** button in the header or `Q`): see upcoming
   items, jump to one, move or remove queue entries
 - **Watch Later** tab for saved stream/playlist links (right-click → *Save for

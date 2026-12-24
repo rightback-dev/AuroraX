@@ -135,9 +135,12 @@ class YouTubePanel(ctk.CTkFrame):
         self.mode_switch.set(_LABEL_BY_MODE[self._mode])
         self.mode_switch.grid(row=0, column=0, sticky="ew")
 
-        # Row 2: playback / playlist batch actions.
+        # Row 2: playback / selection actions on the left, list utilities on
+        # the right. The flexible spacer keeps the two groups balanced at the
+        # fixed 372 px panel width.
         playback_actions = ctk.CTkFrame(self, fg_color="transparent")
         playback_actions.grid(row=2, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
+        playback_actions.grid_columnconfigure(3, weight=1)
         self.btn_play_all = tool_button(
             playback_actions, self._icons, label="Play all", icon="play",
             command=self._play_all, kind="soft",
@@ -156,9 +159,20 @@ class YouTubePanel(ctk.CTkFrame):
             tooltip_text="Add selected item(s) to Favorites", width=32, height=32,
         )
         self.btn_star.grid(row=0, column=2, padx=(4, 0))
+        self.btn_copy = tool_button(
+            playback_actions, self._icons, label="", icon="copy",
+            command=self._copy_selected, kind="secondary",
+            tooltip_text="Copy selected YouTube link", width=32, height=32,
+        )
+        self.btn_copy.grid(row=0, column=4)
+        self.btn_refresh = tool_button(
+            playback_actions, self._icons, label="", icon="refresh",
+            command=self._refresh_search, kind="secondary",
+            tooltip_text="Refresh current YouTube search", width=32, height=32,
+        )
+        self.btn_refresh.grid(row=0, column=5, padx=(4, 0))
 
-        # Row 3: result quantity stepper on the left, actions on the right.
-        # The spacer column keeps both groups tidy at any panel width.
+        # Row 3: result quantity stepper on the left, Add all on the right.
         actions = ctk.CTkFrame(self, fg_color="transparent")
         actions.grid(row=3, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))
         actions.grid_columnconfigure(4, weight=1)
@@ -197,19 +211,7 @@ class YouTubePanel(ctk.CTkFrame):
             command=self._add_all, kind="secondary",
             tooltip_text="Add all results to Playlist", height=30,
         )
-        self.btn_add.grid(row=0, column=5, padx=(0, 4))
-        self.btn_copy = tool_button(
-            actions, self._icons, label="", icon="copy",
-            command=self._copy_selected, kind="secondary",
-            tooltip_text="Copy selected YouTube link", width=32, height=30,
-        )
-        self.btn_copy.grid(row=0, column=6, padx=(0, 4))
-        self.btn_refresh = tool_button(
-            actions, self._icons, label="", icon="refresh",
-            command=self._refresh_search, kind="secondary",
-            tooltip_text="Refresh current YouTube search", width=32, height=30,
-        )
-        self.btn_refresh.grid(row=0, column=7)
+        self.btn_add.grid(row=0, column=5)
         # Row 4: playlist-only save toggle and saved-playlists view button.
         self.playlist_row = ctk.CTkFrame(self, fg_color="transparent")
         self.playlist_row.grid(row=4, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))

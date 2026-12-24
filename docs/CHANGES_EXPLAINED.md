@@ -194,8 +194,8 @@ The YouTube tab is arranged in rows, top to bottom:
 1. Search box + Search button + Clear button.
 2. Full-width `Videos / Music / Playlists` mode switch (so all three labels
    fit at the 372 px panel width).
-3. `Play all` + Add selected + Star.
-4. `Results − [number] +` on the left and `Add all`, Copy, Refresh on the right.
+3. `Play all` + Add selected + Star on the left, Copy + Refresh on the right.
+4. `Results − [number] +` on the left and `Add all` on the right.
 5. Playlist-only row: `Save` / `Saved` + `Saved playlists` (hidden outside
    Playlists mode).
 6. `Quality` row with its five buttons.
@@ -857,11 +857,10 @@ leaving full screen always restores the normal cursor.
 ## 8. Mini player and the queue dialog
 
 - **Mini** in the header (or `Ctrl+Shift+M`) turns AuroraX into a small
-  340×230 window kept at the full window’s current position (clamped so it stays
-  on screen), on top of other apps, with just the video and a tiny play /
-  previous / next / restore bar. Great for keeping an eye on a video while
-  working. Click the expand button (or press `Ctrl+Shift+M` again) to get the
-  full window back at its previous position and size.
+  340×230 window centered on the screen, on top of other apps, with just the
+  video and a tiny play / previous / next / restore bar. Great for keeping an
+  eye on a video while working. Click the expand button (or press `Ctrl+Shift+M`
+  again) to get the full window back at its previous position and size.
 - The **Up Next** dialog no longer has an extra `✕` button in its toolbar —
   use the window's normal `×` or `Esc` to close it, just like other pop-ups.
 
@@ -986,11 +985,11 @@ The setting is validated like the other booleans (`youtube_remember_query` in
 
 ### 10.3 Mini player position
 
-Entering mini mode previously jumped to the side of the screen. Now it opens a
-340×230 mini window at the full window’s current `(x, y)` position, clamped to
-the visible virtual screen so it cannot land off-screen. Exiting preserves the
-full window’s saved geometry (position and size), even if you moved the mini
-window around. The docked mini transport is unchanged.
+Entering mini mode now opens a 340×230 mini window centered on the visible
+virtual screen (clamped inside it if the screen is smaller than the mini
+window). Exiting preserves the full window’s saved geometry (position and size),
+even if you moved the mini window around. The docked mini transport is
+unchanged.
 
 ### 10.4 TV tab placeholders disappearing on first open
 

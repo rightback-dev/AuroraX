@@ -1150,13 +1150,14 @@ def test_mini_mode_and_queue_dialog_close_button(tmp_path, monkeypatch):
         app.update_idletasks()
         app.update()
         before = app.geometry()
-        full_x, full_y = app.winfo_rootx(), app.winfo_rooty()
         app._toggle_mini_mode()
         app.update_idletasks()
         app.update()
         assert app._mini_mode is True
-        # Entering mini mode keeps the full window's position (clamped to screen).
-        assert (app.winfo_rootx(), app.winfo_rooty()) == (full_x, full_y)
+        # Entering mini mode centres the mini window on the screen.
+        expected_x = app.winfo_vrootx() + max(0, (app.winfo_vrootwidth() - 340) // 2)
+        expected_y = app.winfo_vrooty() + max(0, (app.winfo_vrootheight() - 230) // 2)
+        assert (app.winfo_rootx(), app.winfo_rooty()) == (expected_x, expected_y)
         assert not app.header.winfo_ismapped()
         assert not app.nav.winfo_ismapped()
         assert not app.control_bar.winfo_ismapped()
@@ -1525,6 +1526,21 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
         assert youtube.mode_switch.get() == "Playlists"
         assert youtube.btn_save_playlist.winfo_ismapped()
         assert youtube.btn_saved.winfo_ismapped()
+        # Compact balanced toolbar rows: Play all / add / star on the left and
+        # copy / refresh on the right share one row; Results stepper + Add all
+        # share the next; playlist buttons stay on their own row.
+        assert youtube.btn_copy.master is youtube.btn_play_all.master
+        assert youtube.btn_refresh.master is youtube.btn_play_all.master
+        assert youtube.btn_add.master is youtube.limit_entry.master
+        assert youtube.btn_save_playlist.master is youtube.playlist_row
+        assert youtube.btn_saved.master is youtube.playlist_row
+        assert youtube.btn_play_all.winfo_rooty() == youtube.btn_copy.winfo_rooty()
+        assert youtube.btn_copy.winfo_rootx() > youtube.btn_star.winfo_rootx()
+        assert youtube.limit_entry.winfo_rooty() == youtube.btn_add.winfo_rooty()
+        assert (
+            youtube.btn_refresh.winfo_rootx() + youtube.btn_refresh.winfo_width()
+            <= youtube.winfo_rootx() + youtube.winfo_width()
+        )
 
         def wait_for(predicate):
             for _ in range(300):

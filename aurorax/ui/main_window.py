@@ -86,7 +86,7 @@ _SHORTCUTS = (
     ("S / A", "Star / add selected item(s) to Playlist"),
     ("Right-click", "Context menu for selected row(s)"),
     ("Q", "Open the Up Next queue"),
-    ("Ctrl + Shift + M", "Toggle the mini player at the side of the screen"),
+    ("Ctrl + Shift + M", "Toggle the mini player at the center of the screen"),
     ("Drop files / links", "Add media, M3U or stream URLs to the playlist"),
     ("Enter", "Play the selected item"),
 )
@@ -249,7 +249,7 @@ class App(ctk.CTk):
             text_color=theme.TEXT, command=self._toggle_mini_mode,
         )
         self.btn_mini.pack(side="left", padx=(0, 6))
-        Tooltip(self.btn_mini, "Mini player at the side of the screen (Ctrl+Shift+M)")
+        Tooltip(self.btn_mini, "Mini player at the center of the screen (Ctrl+Shift+M)")
         self.btn_queue = ctk.CTkButton(
             actions, text="Queue", image=icons["playlist"], compound="left",
             width=88, height=34, corner_radius=9, border_width=1, border_color=theme.BORDER,
@@ -578,10 +578,9 @@ class App(ctk.CTk):
             self._enter_mini_mode()
 
     def _mini_position(self, mini_w: int, mini_h: int) -> tuple[int, int]:
-        """Keep the mini window where the full window is, clamped to the screen."""
+        """Centre the mini window on the virtual screen, clamped inside it."""
         try:
             self.update_idletasks()
-            x, y = self.winfo_rootx(), self.winfo_rooty()
             vx, vy = self.winfo_vrootx(), self.winfo_vrooty()
             vw, vh = self.winfo_vrootwidth(), self.winfo_vrootheight()
         except tk.TclError:
@@ -591,9 +590,9 @@ class App(ctk.CTk):
             try:
                 vw, vh = self.winfo_screenwidth(), self.winfo_screenheight()
             except tk.TclError:
-                return max(0, int(x)), max(0, int(y))
-        x = max(vx, min(int(x), vx + max(0, int(vw) - mini_w)))
-        y = max(vy, min(int(y), vy + max(0, int(vh) - mini_h)))
+                return 0, 0
+        x = int(vx) + max(0, (int(vw) - int(mini_w)) // 2)
+        y = int(vy) + max(0, (int(vh) - int(mini_h)) // 2)
         return x, y
 
     def _enter_mini_mode(self) -> None:

@@ -192,9 +192,9 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   view and surface) once the overlay fade completes, restoring it on pointer
   activity or exit.
 - Mini-player mode (`App._enter_mini_mode()` / `_exit_mini_mode()`) hides the
-  chrome, lowers `minsize`, places a 340×230 always-on-top window at the full
-  window's current position clamped to the virtual screen bounds
-  (`_mini_position()`), and keeps `VideoView` / mpv's surface mapped; exiting
+  chrome, lowers `minsize`, places a 340×230 always-on-top window centered on
+  the virtual screen (`_mini_position()`), and keeps `VideoView` / mpv's
+  surface mapped; exiting
   restores the saved geometry and topmost state. Closing while mini also
   persists the saved full-window geometry rather than the mini size.
   The mini transport is a normal docked child row (`_mini_bar` at grid row 2),
@@ -249,7 +249,10 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   backed by the existing SQLite `saved_playlists` table (filtered to YouTube
   playlist URLs), and drills into one playlist in the same `MediaListView`
   with a back row (`← Playlists`) and breadcrumb. Save / unsave, Play all,
-  Add all and right-click Download all are wired in the panel/App; Download
+  Add all and right-click Download all are wired in the panel/App; the toolbar
+  groups actions into compact balanced rows (playback/selection left,
+  copy/refresh right; results stepper + Add all; playlist-only Save row).
+  Download
   all expands the playlist on `TaskRunner` before queueing its videos through
   the normal sequential download pipeline.
 - Settings has `youtube_remember_query` (default `True`). When off, the settings
