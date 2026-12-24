@@ -233,9 +233,9 @@ class DownloadOptionsDialog(_ModalDialog):
         row = 1
         if thumbnail is not None:
             self._thumbnail = thumbnail  # keep the Tk image alive
-            ctk.CTkLabel(self._body, text="", image=thumbnail).grid(
-                row=row, column=0, pady=(12, 0),
-            )
+            ctk.CTkLabel(
+                self._body, text="", image=thumbnail, width=160, height=90,
+            ).grid(row=row, column=0, pady=(12, 0))
             row += 1
 
         ctk.CTkLabel(

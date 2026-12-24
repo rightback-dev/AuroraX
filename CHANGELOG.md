@@ -58,6 +58,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
   **Video + audio**, **Video only** or **Audio only** alongside quality.
 - Hover tooltips on every list now show the full title and group of truncated
   rows.
+- Multiple selected YouTube videos download **one at a time** in a FIFO queue
+  (header and Downloads progress row show `x of N · K queued`), so the list
+  stays scrollable and only the current download occupies the progress area.
+  Thumbnails in the options dialog and progress row now render at full size
+  instead of being clipped to the default label height.
 - Mini-player transport is now a docked child bar inside the mini window
   instead of a floating shaped toplevel, so it moves with the window with no
   lag and no separate popup; closing uses the window's own `×`.

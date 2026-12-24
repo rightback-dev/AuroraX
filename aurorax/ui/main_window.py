@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tkinter as tk
+from collections import deque
 from pathlib import Path
 from queue import Empty, SimpleQueue
 
@@ -132,8 +133,12 @@ class App(ctk.CTk):
         self._header_key = None
         self._copy_after: str | None = None
         self._download_progress: "SimpleQueue[tuple[str, float]]" = SimpleQueue()
+        self._download_thumb_results: "SimpleQueue[tuple[str, bytes]]" = SimpleQueue()
         self._download_jobs: dict[str, dict] = {}
         self._download_thumbs: dict[str, object] = {}
+        self._download_queue: deque[dict] = deque()
+        self._download_active: str | None = None
+        self._download_seq = 0
         self._focus_after: str | None = None
         self._app_focused = True
         self._pump_id: str | None = None
@@ -948,25 +953,28 @@ class App(ctk.CTk):
             dialogs.show_error(self, "Settings", "Could not write settings to disk.")
 
     # -------------------------------------------------------------- downloads
-    def _download_thumbnails(self, uri: str):
-        """Return ``(large, small)`` CTkImages for the options dialog and progress row."""
+    def _make_thumbnail(self, data: bytes, size: tuple[int, int]):
+        """Turn JPEG/PNG bytes into a HiDPI-friendly CTkImage."""
         import customtkinter as ctk
 
+        try:
+            pil = Image.open(io.BytesIO(data)).convert("RGB").resize(size)
+            return ctk.CTkImage(light_image=pil, dark_image=pil, size=size)
+        except Exception:  # noqa: BLE001 - decorative thumbnail only
+            return None
+
+    def _download_thumbnails(self, uri: str):
+        """Return ``(large, small)`` CTkImages for the options dialog and progress row."""
         data = fetch_thumbnail(uri)
         if data is None:
             return None, None
-        try:
-            pil = Image.open(io.BytesIO(data)).convert("RGB")
-            large_pil = pil.resize((160, 90))
-            small_pil = pil.resize((64, 36))
-            large = ctk.CTkImage(light_image=large_pil, dark_image=large_pil, size=(160, 90))
-            small = ctk.CTkImage(light_image=small_pil, dark_image=small_pil, size=(64, 36))
-            return large, small
-        except Exception:  # noqa: BLE001 - decorative thumbnail only
-            return None, None
+        return (
+            self._make_thumbnail(data, (160, 90)),
+            self._make_thumbnail(data, (64, 36)),
+        )
 
     def _download_items(self, items) -> None:
-        """Download selected YouTube videos (from any tab) to the download folder."""
+        """Queue selected YouTube videos to download one at a time."""
         videos = tuple(item for item in items if is_youtube_url(item.uri))
         if not videos:
             return
@@ -989,30 +997,57 @@ class App(ctk.CTk):
         folder = self.settings.effective_download_dir
         for index, item in enumerate(videos, start=1):
             self._queue_download(
-                item, folder, quality, kind, index, len(videos), small_thumb,
+                item, folder, quality, kind, index, len(videos),
+                small_thumb if index == 1 else None,
             )
 
     def _queue_download(
         self, item, folder, quality: str, kind: str,
         index: int, total: int, thumb=None,
     ) -> None:
-        job_id = f"{index}:{item.uri}"
-        prefix = f"Downloading {index}/{total}: " if total > 1 else "Downloading: "
-        label = prefix + item.title
+        """Add a download to the FIFO queue and start it if nothing is active."""
+        self._download_seq += 1
+        self._download_queue.append({
+            "job_id": f"{self._download_seq}:{item.uri}",
+            "item": item, "folder": folder, "quality": quality, "kind": kind,
+            "index": index, "total": total, "thumb": thumb,
+        })
+        self._start_next_download()
+        self._sync_download_progress()
+
+    def _start_next_download(self) -> None:
+        """Start the next queued download if no download is currently running."""
+        if self._download_active is not None or not self._download_queue:
+            return
+        task = self._download_queue.popleft()
+        item = task["item"]
+        job_id = task["job_id"]
+        index, total = task["index"], task["total"]
+        self._download_active = job_id
+        self._download_jobs.clear()
+        thumb = task.get("thumb")
         self._download_jobs[job_id] = {
             "title": item.title, "percent": 0.0, "thumbnail": thumb,
+            "index": index, "total": total,
         }
         if thumb is not None:
             self._download_thumbs[job_id] = thumb
         self._sync_download_progress()
-        self._download_status(label)
+        prefix = f"Downloading {index}/{total}: " if total > 1 else "Downloading: "
+        self._download_status(prefix + item.title)
 
         def work():
+            if thumb is None:
+                data = fetch_thumbnail(item.uri)
+                if data:
+                    self._download_thumb_results.put((job_id, data))
+
             def on_progress(percent: float) -> None:
                 self._download_progress.put((job_id, percent))
 
             return download_youtube(
-                item.uri, folder, quality, kind=kind, on_progress=on_progress,
+                item.uri, task["folder"], task["quality"],
+                kind=task["kind"], on_progress=on_progress,
             )
 
         self.tasks.submit(
@@ -1022,6 +1057,8 @@ class App(ctk.CTk):
         )
 
     def _on_download_done(self, path, job_id: str, index: int, total: int) -> None:
+        if self._download_active == job_id:
+            self._download_active = None
         self._download_jobs.pop(job_id, None)
         self._download_thumbs.pop(job_id, None)
         self._sync_download_progress()
@@ -1030,8 +1067,11 @@ class App(ctk.CTk):
         downloads = self._panels.get("Downloads")
         if downloads is not None:
             downloads.refresh()
+        self._start_next_download()
 
     def _on_download_failed(self, exc: Exception, title: str, job_id: str) -> None:
+        if self._download_active == job_id:
+            self._download_active = None
         self._download_jobs.pop(job_id, None)
         self._download_thumbs.pop(job_id, None)
         self._sync_download_progress()
@@ -1040,9 +1080,22 @@ class App(ctk.CTk):
             else f"Could not download “{title}”: {exc}"
         )
         dialogs.show_error(self, "Download", message)
-        self._restore_header()
+        if self._download_queue:
+            self._start_next_download()
+        else:
+            self._restore_header()
 
     def _sync_download_progress(self) -> None:
+        active = self._download_jobs.get(self._download_active or "")
+        if active is not None:
+            parts = []
+            total = int(active.get("total", 1))
+            if total > 1:
+                parts.append(f"{int(active.get('index', 1))} of {total}")
+            queued = len(self._download_queue)
+            if queued:
+                parts.append(f"{queued} queued")
+            active["detail"] = " · ".join(parts)
         downloads = self._panels.get("Downloads")
         if downloads is not None:
             downloads.update_progress(self._download_jobs)
@@ -1061,20 +1114,36 @@ class App(ctk.CTk):
             self._copy_after = None
 
     def _drain_download_progress(self) -> None:
-        latest = None
+        changed = False
+        status = None
         while True:
             try:
-                latest = self._download_progress.get_nowait()
+                job_id, percent = self._download_progress.get_nowait()
             except Empty:
                 break
-        if latest is not None:
-            job_id, percent = latest
             job = self._download_jobs.get(job_id)
-            if job is not None:
-                job["percent"] = percent
-                self._sync_download_progress()
-                prefix = "Downloading: "
-                self._download_status(f"{prefix}{job['title']} · {percent:.0f}%")
+            if job is None:
+                continue
+            job["percent"] = percent
+            changed = True
+            status = f"Downloading: {job['title']} · {percent:.0f}%"
+        while True:
+            try:
+                job_id, data = self._download_thumb_results.get_nowait()
+            except Empty:
+                break
+            job = self._download_jobs.get(job_id)
+            if job is None:
+                continue
+            thumb = self._make_thumbnail(data, (64, 36))
+            if thumb is not None:
+                job["thumbnail"] = thumb
+                self._download_thumbs[job_id] = thumb
+                changed = True
+        if changed:
+            self._sync_download_progress()
+        if status is not None:
+            self._download_status(status)
 
     def _add_to_playlist(self, items) -> int:
         panel = self._ensure_panel("Playlist")

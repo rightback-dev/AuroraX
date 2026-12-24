@@ -20,7 +20,7 @@ from aurorax.ui import dialogs, theme
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
 from aurorax.ui.panels import add_selected_to_favorites
-from aurorax.ui.widgets import tool_button
+from aurorax.ui.widgets import ElidedLabel, tool_button
 
 log = logging.getLogger(__name__)
 
@@ -69,45 +69,64 @@ class DownloadsPanel(ctk.CTkFrame):
         """Show/update a compact progress bar per active download."""
         for key in list(self._progress_rows):
             if key not in jobs:
-                for widget in self._progress_rows.pop(key):
-                    try:
-                        widget.destroy()
-                    except tk.TclError:
-                        pass
+                row = self._progress_rows.pop(key)
+                try:
+                    row["card"].destroy()
+                except tk.TclError:
+                    pass
         for key, job in jobs.items():
             percent = max(0.0, min(100.0, float(job.get("percent", 0.0))))
-            if key not in self._progress_rows:
+            row = self._progress_rows.get(key)
+            if row is None:
                 card = ctk.CTkFrame(
                     self.progress_frame, fg_color=theme.SURFACE_2,
                     corner_radius=10, border_width=1, border_color=theme.BORDER,
                 )
                 card.pack(fill="x", pady=(0, 4))
                 pct_label = ctk.CTkLabel(
-                    card, text="", width=44, anchor="e",
+                    card, text="", width=44, height=20, anchor="e",
                     font=theme.font(10), text_color=theme.TEXT_MUTED,
                 )
                 pct_label.pack(side="right", padx=(0, 8))
                 info = ctk.CTkFrame(card, fg_color="transparent")
                 info.pack(side="left", fill="x", expand=True, padx=(8, 4), pady=6)
-                title = job.get("title", "Download")
-                ctk.CTkLabel(
-                    info, text=title[:48] + ("…" if len(title) > 48 else ""),
-                    anchor="w", font=theme.font(10, "bold"), text_color=theme.TEXT,
+                title = str(job.get("title", "Download"))
+                ElidedLabel(
+                    info, text=title, height=20, anchor="w",
+                    font=theme.font(10, "bold"), text_color=theme.TEXT,
                 ).pack(fill="x")
                 bar = ctk.CTkProgressBar(
                     info, height=6, corner_radius=3,
                     progress_color=theme.ACCENT, fg_color=theme.SURFACE_3,
                 )
                 bar.pack(fill="x", pady=(4, 0))
-                thumb = job.get("thumbnail")
-                if thumb is not None:
-                    ctk.CTkLabel(card, text="", image=thumb).pack(
-                        side="left", padx=(6, 0),
+                row = {
+                    "card": card, "info": info, "bar": bar,
+                    "pct": pct_label, "thumb": None, "detail": None,
+                }
+                self._progress_rows[key] = row
+            thumb = job.get("thumbnail")
+            if thumb is not None and row["thumb"] is None:
+                label = ctk.CTkLabel(
+                    row["card"], text="", image=thumb, width=64, height=36,
+                )
+                label.pack(side="left", padx=(6, 2), pady=6, before=row["info"])
+                row["thumb"] = label
+            detail = str(job.get("detail") or "")
+            if detail:
+                if row["detail"] is None:
+                    row["detail"] = ctk.CTkLabel(
+                        row["info"], text=detail, height=16, anchor="w",
+                        font=theme.font(9), text_color=theme.TEXT_MUTED,
                     )
-                self._progress_rows[key] = (card, bar, pct_label)
-            _card, bar, pct_label = self._progress_rows[key]
-            bar.set(percent / 100.0)
-            pct_label.configure(text=f"{percent:.0f}%")
+                    row["detail"].pack(fill="x", pady=(2, 0))
+                else:
+                    row["detail"].configure(text=detail)
+            elif row["detail"] is not None:
+                row["detail"].destroy()
+                row["detail"] = None
+            row["bar"].set(percent / 100.0)
+            row["pct"].configure(text=f"{percent:.0f}%")
         if self._progress_rows:
             self.progress_frame.grid()
         else:

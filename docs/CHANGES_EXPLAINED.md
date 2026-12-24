@@ -894,3 +894,14 @@ Download for YouTube links) also work there.
   alongside the quality.
 - Hover over any row in any list to see a tooltip with its **full title**
   (and group), even when the row text is shortened to fit.
+
+### Sequential downloads and full-size thumbnails
+
+- Selecting several YouTube videos now queues them and downloads **one at a
+  time** in order. The header and the Downloads tab progress row show
+  `2 of 31 · 29 queued` so you always know which item is active and how many
+  are waiting. Only the current download gets a progress row, so the
+  Downloads list stays fully scrollable even for large batches.
+- The thumbnail images in the download options dialog and progress rows are
+  now sized to their full 160×90 / 64×36 resolution (CustomTkinter labels
+  otherwise default to 28 px tall and clip them).

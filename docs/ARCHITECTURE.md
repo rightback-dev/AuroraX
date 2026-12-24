@@ -207,8 +207,10 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   `Settings.download_dir` defaults to `~/Downloads/AuroraX` and
   `Settings.download_quality_mode` defaults to `"ask"` (`DownloadOptionsDialog`
   with thumbnail, content type and quality), with `"youtube"` reusing
-  `youtube_quality`. Active jobs live in `App._download_jobs` and render as
-  progress rows with thumbnails via `DownloadsPanel.update_progress()`.
+  `youtube_quality`. Active jobs live in `App._download_jobs` (one at a time;
+  `App._download_queue` is a FIFO drained by `_start_next_download()` from the
+  done/error callbacks) and render as a progress row with thumbnail and
+  `x of N · K queued` detail via `DownloadsPanel.update_progress()`.
   `DownloadsPanel` scans the folder with `MEDIA_EXTS` and confirms deletions on
   the Tk thread. `MediaListView` shows a hover tooltip with the full title and
   group for truncated rows.
