@@ -23,7 +23,9 @@ from aurorax.services.controller import PlayerController
 from aurorax.services.downloads import (
     DownloadCancelled,
     DownloadControl,
+    DownloadInterrupted,
     cleanup_partial_downloads,
+    clear_incomplete_downloads,
     download_youtube,
     fetch_thumbnail,
 )
@@ -35,6 +37,11 @@ from aurorax.services.ytdlp import (
     expand_youtube,
     is_youtube_playlist_url,
     is_youtube_url,
+)
+from aurorax.storage.download_queue import (
+    QueuedDownload,
+    load_download_queue,
+    save_download_queue,
 )
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.m3u import parse_m3u_file
@@ -101,7 +108,17 @@ class App(ctk.CTk):
         config.ensure_app_dirs()
         settings_store = SettingsStore(config.config_dir() / "settings.json")
         settings = settings_store.load()
+        queue_path = config.data_dir() / "download_queue.json"
+        saved_downloads = load_download_queue(queue_path)
         cleanup_partial_downloads(settings.effective_download_dir)
+        for entry in saved_downloads:
+            folder = Path(entry.folder).expanduser()
+            if folder != settings.effective_download_dir.expanduser():
+                cleanup_partial_downloads(folder)
+        # Keep .incomplete only for a saved queue that will resume from it.
+        pending_folders = {Path(entry.folder).expanduser() for entry in saved_downloads}
+        if settings.effective_download_dir.expanduser() not in pending_folders:
+            clear_incomplete_downloads(settings.effective_download_dir)
         theme.apply_theme(settings.theme_mode)
 
         super().__init__()
@@ -151,6 +168,8 @@ class App(ctk.CTk):
         self._download_thumbs: dict[str, object] = {}
         self._download_queue: deque[dict] = deque()
         self._download_active: str | None = None
+        self._download_active_task: dict | None = None
+        self._download_queue_path = queue_path
         self._download_seq = 0
         self._focus_after: str | None = None
         self._app_focused = True
@@ -173,6 +192,8 @@ class App(ctk.CTk):
         self._on_state_changed()
         self._pump()
         self._schedule_theme_poll()
+        if saved_downloads:
+            self._restore_download_queue(saved_downloads)
         # Tkinter creates thousands of long-lived widgets. Freezing them out of
         # the cyclic GC avoids scanning them on every collection, which keeps
         # the UI thread free for mpv callbacks on slow machines.
@@ -1088,27 +1109,64 @@ class App(ctk.CTk):
 
     def _queue_download(
         self, item, folder, quality: str, kind: str,
-        index: int, total: int, thumb=None,
+        index: int, total: int, thumb=None, *, resumed: bool = False,
     ) -> None:
         """Add a download to the FIFO queue and start it if nothing is active."""
         self._download_seq += 1
         self._download_queue.append({
             "job_id": f"{self._download_seq}:{item.uri}",
             "item": item, "folder": folder, "quality": quality, "kind": kind,
-            "index": index, "total": total, "thumb": thumb,
+            "index": index, "total": total, "thumb": thumb, "resumed": resumed,
         })
         self._start_next_download()
         self._sync_download_progress()
 
+    def _restore_download_queue(self, entries) -> None:
+        """Re-queue downloads saved before the last close and resume them."""
+        for entry in entries:
+            item = MediaItem.from_uri(entry.url, entry.title)
+            self._queue_download(
+                item, entry.folder, entry.quality, entry.kind,
+                entry.index, entry.total, None, resumed=entry.active,
+            )
+
+    def _download_state_entries(self) -> list[QueuedDownload]:
+        """Current active + queued downloads in the order they should run."""
+        tasks = []
+        if self._download_active_task is not None:
+            tasks.append((self._download_active_task, True))
+        tasks.extend((task, False) for task in self._download_queue)
+        entries = []
+        for task, active in tasks:
+            item = task.get("item")
+            if item is None:
+                continue
+            entries.append(QueuedDownload(
+                url=item.uri,
+                title=item.title,
+                folder=str(task.get("folder") or ""),
+                quality=str(task.get("quality") or "720p"),
+                kind=str(task.get("kind") or "video"),
+                index=int(task.get("index") or 1),
+                total=int(task.get("total") or 1),
+                active=active,
+            ))
+        return [entry for entry in entries if entry.folder]
+
+    def _save_download_queue_state(self) -> None:
+        save_download_queue(self._download_queue_path, self._download_state_entries())
+
     def _start_next_download(self) -> None:
         """Start the next queued download if no download is currently running."""
         if self._download_active is not None or not self._download_queue:
+            self._save_download_queue_state()
             return
         task = self._download_queue.popleft()
         item = task["item"]
         job_id = task["job_id"]
         index, total = task["index"], task["total"]
         self._download_active = job_id
+        self._download_active_task = task
         self._download_jobs.clear()
         thumb = task.get("thumb")
         control = DownloadControl()
@@ -1120,8 +1178,10 @@ class App(ctk.CTk):
         if thumb is not None:
             self._download_thumbs[job_id] = thumb
         self._sync_download_progress()
-        prefix = f"Downloading {index}/{total}: " if total > 1 else "Downloading: "
+        verb = "Resuming" if task.get("resumed") else "Downloading"
+        prefix = f"{verb} {index}/{total}: " if total > 1 else f"{verb}: "
         self._download_status(prefix + item.title)
+        self._save_download_queue_state()
 
         def work():
             if control.cancelled:
@@ -1180,6 +1240,7 @@ class App(ctk.CTk):
     def _on_download_cancelled(self, job_id: str, title: str) -> None:
         if self._download_active == job_id:
             self._download_active = None
+            self._download_active_task = None
         self._download_jobs.pop(job_id, None)
         self._download_thumbs.pop(job_id, None)
         self._sync_download_progress()
@@ -1189,6 +1250,7 @@ class App(ctk.CTk):
     def _on_download_done(self, path, job_id: str, index: int, total: int) -> None:
         if self._download_active == job_id:
             self._download_active = None
+            self._download_active_task = None
         self._download_jobs.pop(job_id, None)
         self._download_thumbs.pop(job_id, None)
         self._sync_download_progress()
@@ -1203,8 +1265,12 @@ class App(ctk.CTk):
         if isinstance(exc, DownloadCancelled):
             self._on_download_cancelled(job_id, title)
             return
+        if isinstance(exc, DownloadInterrupted):
+            # _on_close already saved the queue and stopped the process.
+            return
         if self._download_active == job_id:
             self._download_active = None
+            self._download_active_task = None
         self._download_jobs.pop(job_id, None)
         self._download_thumbs.pop(job_id, None)
         self._sync_download_progress()
@@ -1216,6 +1282,7 @@ class App(ctk.CTk):
         if self._download_queue:
             self._start_next_download()
         else:
+            self._save_download_queue_state()
             self._restore_header()
 
     def _sync_download_progress(self) -> None:
@@ -1697,16 +1764,21 @@ class App(ctk.CTk):
         log.error("Unhandled exception in Tkinter callback", exc_info=(exc, val, tb))
 
     def _cancel_downloads_for_close(self) -> None:
-        """Stop active/queued downloads so closing never leaves them running."""
-        for job in self._download_jobs.values():
-            control = job.get("control")
-            if control is not None:
-                control.cancel()
+        """Stop downloads but preserve the queue and partial files to resume."""
+        active_job = self._download_jobs.get(self._download_active or "")
+        if active_job is not None:
+            control = active_job.get("control")
+            if active_job.get("cancelling") and control is not None and control.cancelled:
+                # An explicit Cancel is still in flight: do not resume that job.
+                self._download_active_task = None
+            elif control is not None:
+                control.interrupt()
+        self._save_download_queue_state()
         self._download_jobs.clear()
         self._download_thumbs.clear()
         self._download_queue.clear()
         self._download_active = None
-        cleanup_partial_downloads(self.settings.effective_download_dir)
+        self._download_active_task = None
 
     # ------------------------------------------------------------------ close
     def _on_close(self) -> None:

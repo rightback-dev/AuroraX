@@ -53,9 +53,14 @@ Screenshots use demo data.*
   manage saved files in the **Downloads** tab (with video thumbnails in the
   list): play, search, Open Folder, **Rename** (right-click or `F2`, keeping
   the file extension), Remove / Clear with confirmation, Add to Playlist and
-  Star. Closing the app cancels an active download and removes interrupted
-  yt-dlp/ffmpeg temporary files on close and at the next launch, while
-  completed files stay untouched
+  Star. Interrupted downloads are **resumable**: closing the app stops the
+  active yt-dlp process while keeping its partial files in a hidden
+  `.incomplete/` folder inside the download folder, saves the active + queued
+  jobs in `data/download_queue.json`, and on the next launch continues the
+  active video from where it stopped before carrying on with the rest of the
+  queue. **Cancel** on the progress row still removes that job's partial file
+  and moves to the next item; completed files are never touched, and orphaned
+  temporary files are cleaned up at startup.
 - **Drag & drop** media files, M3U playlists or stream URLs onto the window to
   append them to the Playlist (powered by `tkdnd`, included in the requirements)
 - A **TV** tab that loads a local M3U/M3U8 channel list (with logos and groups),
@@ -81,8 +86,8 @@ Screenshots use demo data.*
   using live ICY / station metadata (so music TV channels such as RTL 102.5
   work too) and falling back to the local audio title; it shows a clear hint
   when nothing playable is on or no song metadata is available yet. Toolbar
-  buttons also **Download** the selected video(s) or playlist(s) and save the
-  selection to **Watch Later**
+  buttons also **Select all** results, **Download** the selected video(s) or
+  playlist(s) and save the selection to **Watch Later**
 - **Resume playback** for local files and YouTube videos: your position is
   saved automatically and restored when you play the item again, with a
   `4:55 / 23:40` badge in the Recent tab and a right-click *Start from

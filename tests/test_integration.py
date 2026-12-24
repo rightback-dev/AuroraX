@@ -836,7 +836,7 @@ def test_downloads_rename_from_context_menu_and_f2(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
-def test_close_cancels_downloads_and_startup_cleans_partials(tmp_path, monkeypatch):
+def test_close_preserves_downloads_and_startup_resumes_queue(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")
     pytest.importorskip("customtkinter")
@@ -848,7 +848,12 @@ def test_close_cancels_downloads_and_startup_cleans_partials(tmp_path, monkeypat
     from pathlib import Path
 
     from aurorax.core.models import MediaItem
-    from aurorax.services.downloads import DownloadCancelled
+    from aurorax.services.downloads import (
+        DownloadCancelled,
+        DownloadInterrupted,
+        incomplete_dir,
+    )
+    from aurorax.storage.download_queue import load_download_queue
     from aurorax.ui.main_window import App
 
     folder = tmp_path / "downloads"
@@ -861,10 +866,59 @@ def test_close_cancels_downloads_and_startup_cleans_partials(tmp_path, monkeypat
     stale_partial.write_bytes(b"partial")
     stale_fragment = folder / "Old [abc12345678].mp4.part-Frag2"
     stale_fragment.write_bytes(b"partial")
+    stale_incomplete = folder / ".incomplete"
+    stale_incomplete.mkdir()
+    stale_incomplete_file = stale_incomplete / "Old [abc12345678].mp4.part"
+    stale_incomplete_file.write_bytes(b"partial")
     monkeypatch.setattr(
         "aurorax.storage.settings.Settings.effective_download_dir",
         property(lambda _self: folder),
     )
+
+    should_block = threading.Event()
+    should_block.set()
+    started = threading.Event()
+    finished = threading.Event()
+    calls = []
+    lock = threading.Lock()
+
+    def fake_download(
+        url, target, quality, *, kind="video", on_progress=None, control=None,
+    ):
+        target_path = Path(target)
+        partial = incomplete_dir(target_path) / "Active.mp4.part"
+        with lock:
+            calls.append({
+                "url": url, "folder": str(target_path), "quality": quality,
+                "kind": kind, "partial": partial.is_file(),
+            })
+        if should_block.is_set():
+            incomplete_dir(target_path).mkdir(parents=True, exist_ok=True)
+            partial.write_bytes(b"partial")
+            started.set()
+            try:
+                while not (
+                    control is not None and (control.cancelled or control.interrupted)
+                ):
+                    time.sleep(0.005)
+                if control.interrupted:
+                    raise DownloadInterrupted("Download interrupted.")
+                raise DownloadCancelled("Download cancelled.")
+            finally:
+                finished.set()
+        if partial.exists():
+            partial.unlink()
+        if on_progress:
+            on_progress(100.0)
+        saved = target_path / f"resumed-{len(calls)}.mp4"
+        saved.write_bytes(b"video")
+        return saved
+
+    monkeypatch.setattr("aurorax.ui.main_window.fetch_thumbnail", lambda _u: None)
+    monkeypatch.setattr("aurorax.ui.main_window.download_youtube", fake_download)
+    active_uri = "https://youtu.be/active12345"
+    queued_uri = "https://youtu.be/queued12345"
+    queue_path = tmp_path / "data" / "download_queue.json"
 
     try:
         app = App(headless=True)
@@ -872,40 +926,22 @@ def test_close_cancels_downloads_and_startup_cleans_partials(tmp_path, monkeypat
         if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
             pytest.skip(f"libmpv is not available: {exc}")
         raise
-
-    started = threading.Event()
-    finished = threading.Event()
-    controls = []
     try:
         app.update_idletasks()
-        # Startup cleanup removed leftovers from an earlier interrupted run,
-        # without touching completed media or renamed files.
+        # Startup cleanup removed leftovers from an earlier interrupted run
+        # (including .incomplete when no saved queue needs it), without
+        # touching completed media or renamed files.
         assert not stale_partial.exists()
         assert not stale_fragment.exists()
+        assert not stale_incomplete.exists()
         assert completed.is_file() and renamed_like_temp.is_file()
 
-        def fake_download(
-            url, target, quality, *, kind="video", on_progress=None, control=None,
-        ):
-            controls.append(control)
-            active_partial = Path(target) / "Active.mp4.part"
-            active_partial.write_bytes(b"partial")
-            started.set()
-            try:
-                while not (control is not None and control.cancelled):
-                    time.sleep(0.005)
-                raise DownloadCancelled("Download cancelled.")
-            finally:
-                finished.set()
-
-        monkeypatch.setattr("aurorax.ui.main_window.fetch_thumbnail", lambda _u: None)
-        monkeypatch.setattr("aurorax.ui.main_window.download_youtube", fake_download)
         app._queue_download(
-            MediaItem.from_uri("https://youtu.be/active12345", "Active"),
+            MediaItem.from_uri(active_uri, "Active"),
             folder, "720p", "video", 1, 2,
         )
         app._queue_download(
-            MediaItem.from_uri("https://youtu.be/queued12345", "Queued"),
+            MediaItem.from_uri(queued_uri, "Queued"),
             folder, "720p", "video", 2, 2,
         )
         for _ in range(100):
@@ -916,24 +952,56 @@ def test_close_cancels_downloads_and_startup_cleans_partials(tmp_path, monkeypat
         assert started.is_set()
         assert app._download_active is not None
         assert len(app._download_queue) == 1
-        assert (folder / "Active.mp4.part").is_file()
-        control = controls[0]
+        assert (folder / ".incomplete" / "Active.mp4.part").is_file()
+        active_control = app._download_jobs[app._download_active]["control"]
 
         app._on_close()
 
-        assert control.cancelled is True
+        assert active_control.interrupted is True
+        assert active_control.cancelled is False
         assert not app._download_jobs
         assert not app._download_queue
         assert app._download_active is None
-        assert not (folder / "Active.mp4.part").exists()
+        assert (folder / ".incomplete" / "Active.mp4.part").is_file()
         assert completed.is_file() and renamed_like_temp.is_file()
         assert finished.wait(3.0)
+        saved = load_download_queue(queue_path)
+        assert [entry.url for entry in saved] == [active_uri, queued_uri]
+        assert [entry.active for entry in saved] == [True, False]
+        assert saved[0].folder == str(folder)
+        assert saved[0].quality == "720p" and saved[0].kind == "video"
+        assert (saved[0].index, saved[0].total) == (1, 2)
     finally:
-        for control in controls:
-            if control is not None:
-                control.cancel()
         if not getattr(app, "_closing", False):
+            for job in list(app._download_jobs.values()):
+                control = job.get("control")
+                if control is not None:
+                    control.cancel()
             app._on_close()
+        gc.unfreeze()
+
+    # A fresh app in the same AURORAX_HOME resumes the interrupted video with
+    # its preserved partial file, then continues the rest of the queue.
+    should_block.clear()
+    app2 = App(headless=True)
+    try:
+        app2.update_idletasks()
+        for _ in range(400):
+            app2.tasks._poll()
+            app2.update_idletasks()
+            if len(calls) >= 3 and not app2._download_jobs:
+                break
+            time.sleep(0.01)
+        assert [call["url"] for call in calls] == [active_uri, active_uri, queued_uri]
+        assert [call["partial"] for call in calls] == [False, True, False]
+        assert calls[1]["quality"] == "720p" and calls[1]["kind"] == "video"
+        assert calls[1]["folder"] == str(folder)
+        assert not app2._download_jobs
+        assert not app2._download_queue
+        assert app2._download_active is None
+        assert load_download_queue(queue_path) == ()
+    finally:
+        app2._on_close()
         gc.unfreeze()
 
 
@@ -1820,13 +1888,14 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
         assert youtube.mode_switch.get() == "Playlists"
         assert youtube.btn_save_playlist.winfo_ismapped()
         assert youtube.btn_saved.winfo_ismapped()
-        # Idea A toolbar: Play all + Add all + Add selected + Star share one
-        # row; Results stepper + Copy + Refresh share the next; playlist
-        # buttons stay on their own row.
+        # Idea A toolbar: Play all + Add all + Add selected + Star + Download
+        # share one row; Results stepper + Select all + Watch Later + Copy +
+        # Refresh share the next; playlist buttons stay on their own row.
         assert youtube.btn_add.master is youtube.btn_play_all.master
         assert youtube.btn_add_one.master is youtube.btn_play_all.master
         assert youtube.btn_star.master is youtube.btn_play_all.master
         assert youtube.btn_download.master is youtube.btn_play_all.master
+        assert youtube.btn_select_all.master is youtube.limit_entry.master
         assert youtube.btn_watch_later.master is youtube.limit_entry.master
         assert youtube.btn_copy.master is youtube.limit_entry.master
         assert youtube.btn_refresh.master is youtube.limit_entry.master
@@ -1838,12 +1907,22 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
         assert youtube.btn_star.winfo_rootx() > youtube.btn_add_one.winfo_rootx()
         assert youtube.btn_download.winfo_rootx() > youtube.btn_star.winfo_rootx()
         assert youtube.limit_entry.winfo_rooty() == youtube.btn_copy.winfo_rooty()
+        assert youtube.btn_select_all.winfo_rooty() == youtube.btn_copy.winfo_rooty()
         assert youtube.btn_watch_later.winfo_rooty() == youtube.btn_copy.winfo_rooty()
+        assert (
+            youtube.btn_select_all.winfo_rootx()
+            >= youtube.btn_limit_plus.winfo_rootx() + youtube.btn_limit_plus.winfo_width()
+        )
+        assert youtube.btn_watch_later.winfo_rootx() > youtube.btn_select_all.winfo_rootx()
         assert youtube.btn_copy.winfo_rootx() > youtube.btn_watch_later.winfo_rootx()
         assert youtube.btn_refresh.winfo_rootx() > youtube.btn_copy.winfo_rootx()
         assert (
             youtube.btn_download.winfo_rootx() + youtube.btn_download.winfo_width()
             <= youtube.winfo_rootx() + youtube.winfo_width()
+        )
+        assert (
+            youtube.btn_select_all.winfo_rootx() + youtube.btn_select_all.winfo_width()
+            <= youtube.btn_watch_later.winfo_rootx()
         )
         assert (
             youtube.btn_refresh.winfo_rootx() + youtube.btn_refresh.winfo_width()
@@ -1922,6 +2001,13 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
                 if isinstance(child, ctk.CTkButton):
                     yield child
                 yield from buttons_in(child)
+
+        # Select all picks every result for batch Download/Watch Later.
+        youtube.btn_select_all.invoke()
+        assert [item.uri for item in youtube.list_view.selected_items()] == [
+            first.uri, second.uri,
+        ]
+        assert "Selected all 2 results." in youtube.status_label.cget("text")
 
         # Toolbar buttons work on the selection: Watch Later toggles and
         # Download routes playlists to the playlist downloader.

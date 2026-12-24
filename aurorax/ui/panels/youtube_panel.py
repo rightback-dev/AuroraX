@@ -219,6 +219,12 @@ class YouTubePanel(ctk.CTkFrame):
         )
         self.btn_limit_plus.grid(row=0, column=3)
         Tooltip(self.btn_limit_plus, "Fetch more results")
+        self.btn_select_all = tool_button(
+            actions, self._icons, label="", icon="select_all",
+            command=self._select_all_rows, kind="secondary",
+            tooltip_text="Select all results", width=32, height=30,
+        )
+        self.btn_select_all.grid(row=0, column=4, sticky="e", padx=(0, 4))
         self.btn_watch_later = tool_button(
             actions, self._icons, label="", icon="bookmark",
             command=self._save_selected_for_later, kind="secondary",
@@ -396,6 +402,7 @@ class YouTubePanel(ctk.CTkFrame):
             self.btn_add_one.configure(state=state)
             self.btn_add.configure(state=state)
             self.btn_download.configure(state=state)
+            self.btn_select_all.configure(state=state)
             self.btn_watch_later.configure(state=state)
             self.btn_copy.configure(state=state)
             self.btn_refresh.configure(state="normal" if self.search_entry.get().strip() else state)
@@ -815,6 +822,15 @@ class YouTubePanel(ctk.CTkFrame):
         count = len(playlists) + len(videos)
         noun = "item" if count == 1 else "items"
         self._set_status(f"Preparing download for {count} selected {noun}…")
+
+    def _select_all_rows(self) -> None:
+        """Select every result in the current YouTube list."""
+        count = len(self.list_view.items)
+        if not count:
+            return
+        self.list_view.set_selected_indices(range(count))
+        noun = "result" if count == 1 else "results"
+        self._set_status(f"Selected all {count} {noun}.")
 
     def _save_selected_for_later(self) -> None:
         """Save selected result(s) to Watch Later."""

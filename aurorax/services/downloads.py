@@ -48,12 +48,60 @@ _PARTIAL_FRAGMENT_RE = re.compile(r"\.part-frag\d+(?:\.part)?$", re.IGNORECASE)
 # to the final file. Requiring yt-dlp's ``[id]`` marker keeps a user-renamed
 # completed file such as ``holiday.temp.mp4`` from being mistaken for a remnant.
 _PARTIAL_TEMP_RE = re.compile(r"\.(?:temp|orig)(?:\.[a-z0-9]+)?$", re.IGNORECASE)
+_INCOMPLETE_DIRNAME = ".incomplete"
 
 
 class DownloadCancelled(YtDlpError):
     """Raised when the user cancels a running download."""
 
     log_quiet = True
+
+
+class DownloadInterrupted(YtDlpError):
+    """Raised when a download is stopped to preserve it for resuming later."""
+
+    log_quiet = True
+
+
+def incomplete_dir(folder: str | Path) -> Path:
+    """Hidden folder inside the downloads folder for temporary media files."""
+    return Path(folder).expanduser() / _INCOMPLETE_DIRNAME
+
+
+def _mark_hidden(path: Path) -> None:
+    """Best-effort hidden attribute for the temp folder on Windows."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x02)
+    except Exception:  # noqa: BLE001 - cosmetic only
+        pass
+
+
+def clear_incomplete_downloads(folder: str | Path) -> list[Path]:
+    """Remove all partial files under ``<folder>/.incomplete``.
+
+    Only call this for an explicitly cancelled/failed job, after a completed
+    job, or at startup when no saved queue needs the files.
+    """
+    path = incomplete_dir(folder)
+    removed: list[Path] = []
+    try:
+        if not path.exists():
+            return removed
+        if path.is_dir():
+            removed = [p for p in path.rglob("*") if p.is_file() or p.is_symlink()]
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink()
+            removed = [path]
+    except OSError as exc:
+        log.debug("could not clear incomplete downloads in %s: %s", path, exc)
+    if removed:
+        log.info("Removed %d incomplete download file(s) from %s", len(removed), path)
+    return removed
 
 
 def _process_pid(process) -> int | None:
@@ -138,6 +186,7 @@ class DownloadControl:
         self._process = None
         self._paused = False
         self._cancelled = False
+        self._interrupted = False
 
     @property
     def paused(self) -> bool:
@@ -149,19 +198,25 @@ class DownloadControl:
         with self._lock:
             return self._cancelled
 
+    @property
+    def interrupted(self) -> bool:
+        with self._lock:
+            return self._interrupted
+
     def attach(self, process) -> None:
         with self._lock:
             self._process = process
             paused = self._paused
             cancelled = self._cancelled
-        if cancelled:
+            interrupted = self._interrupted
+        if cancelled or interrupted:
             _kill_process(process)
         elif paused:
             _pause_process(process, True)
 
     def pause(self) -> bool:
         with self._lock:
-            if self._cancelled or self._paused:
+            if self._cancelled or self._interrupted or self._paused:
                 return False
             self._paused = True
             process = self._process
@@ -184,6 +239,18 @@ class DownloadControl:
             if self._cancelled:
                 return False
             self._cancelled = True
+            self._paused = False
+            process = self._process
+        if process is not None:
+            _kill_process(process)
+        return True
+
+    def interrupt(self) -> bool:
+        """Stop the process while preserving partial files for resuming."""
+        with self._lock:
+            if self._cancelled or self._interrupted:
+                return False
+            self._interrupted = True
             self._paused = False
             process = self._process
         if process is not None:
@@ -322,20 +389,24 @@ def build_download_command(
             "yt-dlp was not found — install it with: pip install -r requirements.txt"
         )
     parts = executable.split() if isinstance(executable, str) else list(executable)
-    target = Path(folder).expanduser() / _FILENAME_TEMPLATE
+    target_dir = Path(folder).expanduser()
+    incomplete = incomplete_dir(target_dir)
     command = [
         *parts,
         "--no-playlist",
+        "--continue",
         "--newline",
         "--no-warnings",
         "--progress",
         "--progress-delta", "1",
         "--print", "after_move:filepath",
         "-f", download_format(quality, kind),
+        "-P", str(target_dir),
+        "-P", f"temp:{incomplete}",
     ]
     if kind != "audio_only":
         command.extend(("--merge-output-format", "mp4"))
-    command.extend(("-o", str(target), url))
+    command.extend(("-o", _FILENAME_TEMPLATE, url))
     return command
 
 
@@ -369,16 +440,29 @@ def download_youtube(
     """
     target_dir = Path(folder).expanduser()
     target_dir.mkdir(parents=True, exist_ok=True)
+    incomplete = incomplete_dir(target_dir)
+    incomplete.mkdir(parents=True, exist_ok=True)
+    _mark_hidden(incomplete)
     command = build_download_command(url, target_dir, quality, kind)
     if _NICE and spawner is None:
         command = [_NICE, "-n", "10", *command]
     before = {path.name for path in target_dir.iterdir() if path.is_file()}
+
+    def discard_partials() -> None:
+        for path in _new_files(target_dir, before):
+            try:
+                path.unlink()
+            except OSError as exc:
+                log.debug("could not remove cancelled download file %s: %s", path, exc)
+        clear_incomplete_downloads(target_dir)
 
     lines: list[str] = []
     last_progress = -5.0
     try:
         if control is not None and control.cancelled:
             raise DownloadCancelled("Download cancelled.")
+        if control is not None and control.interrupted:
+            raise DownloadInterrupted("Download interrupted.")
         if spawner is None:
             popen_kwargs = {
                 "stdout": subprocess.PIPE,
@@ -409,24 +493,29 @@ def download_youtube(
                     last_progress = percent
                     on_progress(percent)
         code = process.wait(timeout=_TIMEOUT_S)
-        if control is not None and control.cancelled and code != 0:
+        if code != 0 and control is not None and control.cancelled:
             raise DownloadCancelled("Download cancelled.")
+        if code != 0 and control is not None and control.interrupted:
+            raise DownloadInterrupted("Download interrupted.")
     except DownloadCancelled:
-        for path in _new_files(target_dir, before):
-            try:
-                path.unlink()
-            except OSError as exc:
-                log.debug("could not remove cancelled download file %s: %s", path, exc)
+        discard_partials()
+        raise
+    except DownloadInterrupted:
+        # Keep the .part files in .incomplete so yt-dlp can --continue later.
         raise
     except FileNotFoundError as exc:
+        discard_partials()
         raise YtDlpError("yt-dlp was not found on this system.") from exc
     except subprocess.TimeoutExpired as exc:
+        discard_partials()
         raise YtDlpError("Timed out waiting for yt-dlp.") from exc
     except OSError as exc:
+        discard_partials()
         raise YtDlpError(f"Could not run yt-dlp: {exc}") from exc
 
     if code != 0:
         error = next((line for line in reversed(lines) if "ERROR:" in line), "")
+        discard_partials()
         if error:
             raise YtDlpError(error.split("ERROR:", 1)[-1].strip())
         tail = " | ".join(lines[-3:]) if lines else "no output"
@@ -436,9 +525,12 @@ def download_youtube(
     for line in reversed(lines):
         candidate = Path(line.strip().strip('"'))
         if candidate.is_absolute() and candidate.is_file():
+            clear_incomplete_downloads(target_dir)
             return candidate
     # Fallback: newest new file in the folder (or a matching previously downloaded one).
     new_files = _new_files(target_dir, before)
     if new_files:
+        clear_incomplete_downloads(target_dir)
         return max(new_files, key=lambda path: path.stat().st_mtime)
+    clear_incomplete_downloads(target_dir)
     raise YtDlpError("yt-dlp finished without producing a file.")

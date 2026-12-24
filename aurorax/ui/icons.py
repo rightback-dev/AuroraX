@@ -291,6 +291,15 @@ def _copy_icon(px: int = 256) -> Image.Image:
     return img
 
 
+def _select_all_icon(px: int = 256) -> Image.Image:
+    """Checkbox with a tick — select every row in the current list."""
+    img = _blank(px)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([42, 42, 214, 214], radius=32, outline=_BLACK, width=18)
+    d.line([(82, 130), (116, 164), (178, 94)], fill=_BLACK, width=24, joint="curve")
+    return img
+
+
 def _keyboard_icon(px: int = 256) -> Image.Image:
     img = _blank(px)
     d = ImageDraw.Draw(img)
@@ -336,6 +345,7 @@ _GLYPHS = {
     "folder": _folder_icon,
     "copy": _copy_icon,
     "link": _copy_icon,
+    "select_all": _select_all_icon,
     "keyboard": _keyboard_icon,
     "moon": _moon_icon,
     "settings": _settings_icon,
@@ -462,7 +472,7 @@ def load_icons(size: tuple[int, int] = (24, 24)) -> dict[str, ctk.CTkImage]:
     icons["link"] = _make(_copy_icon(), size)
     for name in ("playlist", "tv", "youtube", "recent", "radio", "star", "add", "up", "down",
                  "back", "import", "save", "remove", "trash", "refresh", "search", "music",
-                 "download", "bookmark"):
+                 "download", "bookmark", "select_all"):
         icons[name] = _make(_glyph(name), size)
     return icons
 

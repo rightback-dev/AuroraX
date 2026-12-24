@@ -14,10 +14,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
   with a fallback to the local audio file title; clear status hints appear when
   nothing is playing, no song metadata is available yet, or a video/TV channel
   has no live metadata.
-- YouTube toolbar **Download** and **Watch Later** buttons: download the
-  selected video(s) or playlist(s) through the existing download queue /
-  playlist expansion, and save or remove the selected result(s) from Watch
-  Later with status feedback.
+- YouTube toolbar **Download**, **Watch Later** and **Select all** buttons:
+  download the selected video(s) or playlist(s) through the existing download
+  queue / playlist expansion, save or remove the selected result(s) from Watch
+  Later with status feedback, and select every result for batch actions with
+  one click.
+- **Resumable download queue**: closing AuroraX (or an unexpected interruption)
+  now preserves the active download instead of deleting it. Partial files live
+  in a hidden `.incomplete/` folder inside the downloads folder, queue metadata
+  (URL, title, folder, quality, kind, order and which job was active) is saved
+  atomically to `data/download_queue.json`, and the next launch resumes the
+  active video from its `.part` file before continuing the rest of the queue.
+  Explicit **Cancel** still deletes only that job's partial files, failed
+  downloads clean up their partials, and startup removes orphaned temporary
+  files when no saved queue needs them; completed media is never touched.
 - **Rename** action for files in the **Downloads** tab (right-click → *Rename*
   or `F2`): the extension is always preserved, invalid names and existing
   destinations are rejected with themed dialogs, the list refreshes and
@@ -111,18 +121,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - YouTube controls reflowed into compact rows: the wider
   **Videos / Music / Playlists** switch gets a full row, **Play all** +
   **Add all** + add selected + star + Download share the next, the results
-  stepper + Watch Later + copy + refresh share the row below, and playlist-only
-  **Save** / **Saved playlists** buttons stay on their own row.
+  stepper + Select all + Watch Later + copy + refresh share the row below, and
+  playlist-only **Save** / **Saved playlists** buttons stay on their own row.
 - Keyboard shortcuts dialog is now scrollable with a capped height.
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
 
 ### Fixed
-- **Interrupted downloads** no longer leave partial files behind after the app
-  closes: active downloads are cancelled and queued ones cleared on exit, and
-  leftover yt-dlp/ffmpeg temporary files (`.part`, `.ytdl`, fragment files,
-  `.temp`/`.orig` for downloaded files) are removed on close and again at
-  startup. Completed media is never deleted, including user-renamed files such
-  as `holiday.temp.mp4`; the Downloads list also hides temporary files while a
+- **Interrupted downloads** no longer start over or leave stray files behind:
+  closing the app preserves the active job's partial files under
+  `downloads/.incomplete/` and restores the full queue on the next launch
+  (resuming with yt-dlp `--continue`), while explicit cancel/failed jobs clear
+  their own partials and startup removes orphaned `.part`, `.ytdl`, fragment
+  files and `.temp`/`.orig` leftovers when no saved queue needs them. Completed
+  media is never deleted, including user-renamed files such as
+  `holiday.temp.mp4`; the Downloads list also hides temporary files while a
   download is active.
 - TV tab placeholder text in the query and Country fields no longer disappears
   on first open until the fields are focused and blurred. Empty-entry clears

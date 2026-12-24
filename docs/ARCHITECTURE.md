@@ -22,6 +22,8 @@ aurorax/
                              + playback_positions (schema v4); rename_local_item()
                              moves records with a renamed download
     playlist_state.py        JSON snapshot of the working playlist + resume point
+    download_queue.py        atomic JSON snapshot of unfinished YouTube downloads;
+                             defensive load + corrupt-file quarantine
   services/
     controller.py         PlayerController: the only class that drives engine+queue
                            (also owns the sleep timer and async now-playing lookup;
@@ -33,8 +35,9 @@ aurorax/
     ytdlp.py               YouTube video/music/playlist search, expansion, quality formats, stream resolve
     epg.py                 downloads/caches XMLTV guides under data/epg, remaps stale URLs
     now_playing.py         station providers (RTL 102.5, Radio Italia, Radio Bruno) + EPG
-    downloads.py           streaming yt-dlp downloads to a local folder,
-                           interrupted-download cleanup + safe rename helpers
+    downloads.py           streaming yt-dlp downloads to a local folder via a
+                           hidden .incomplete temp path, resumable process
+                           controls + safe rename helpers
   ui/                    tkinter/CustomTkinter. Thin: reads controller state, calls
                           controller commands. No playback logic lives here.
     main_window.py        header, three-column workspace, compact transport bar
@@ -216,24 +219,36 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
 - YouTube downloads live in `services/downloads.py` (streaming yt-dlp process,
   DASH video+audio merging / video-only / audio-only formats, live progress
   via `SimpleQueue` drained in `_pump()`, plus `fetch_thumbnail()`).
-  `DownloadControl` exposes thread-safe `pause()`/`resume()`/`cancel()` for
-  the running subprocess (`SIGSTOP`/`SIGCONT`/`SIGKILL` on its own POSIX process
-  group, `NtSuspendProcess`/`taskkill` on Windows); cancelling raises
-  `DownloadCancelled` (logged quietly by `TaskRunner`) and removes partial
-  files. `cleanup_partial_downloads()` removes only yt-dlp/ffmpeg temporary
-  leftovers (`.part`, `.ytdl`, `.part-Frag*`, and `.temp`/`.orig` next to a
-  yt-dlp `[id]` marker so user-renamed files like `holiday.temp.mp4` survive);
-  `App` calls it at startup and after cancelling active/queued downloads in
-  `_on_close()`. The right-click
+  `build_download_command()` uses `--continue`, `-P <folder>`,
+  `-P temp:<folder>/.incomplete` and a relative `-o` template, so yt-dlp keeps
+  in-progress files in the hidden `.incomplete/` folder and moves the completed
+  media into the downloads folder. `DownloadControl` exposes thread-safe
+  `pause()`/`resume()`/`cancel()`/`interrupt()` for the running subprocess
+  (`SIGSTOP`/`SIGCONT`/`SIGKILL` on its own POSIX process group,
+  `NtSuspendProcess`/`taskkill` on Windows); explicit `cancel()` raises
+  `DownloadCancelled` (logged quietly by `TaskRunner`), removes that run's
+  partials via `clear_incomplete_downloads()` and moves on, while
+  `interrupt()` raises `DownloadInterrupted` and preserves `.incomplete/` for
+  a later resume. Failed/finished runs clear their temporary folder.
+  `cleanup_partial_downloads()` still removes legacy/root yt-dlp/ffmpeg
+  temporary leftovers (`.part`, `.ytdl`, `.part-Frag*`, and `.temp`/`.orig`
+  next to a yt-dlp `[id]` marker so user-renamed files like
+  `holiday.temp.mp4` survive). `storage/download_queue.py` persists the active
+  and pending jobs to `data/download_queue.json` atomically (quarantining
+  corrupt state); `App` saves it on every queue change and on close, loads it
+  at startup before deciding whether `.incomplete/` is orphaned, then
+  re-queues entries in order via `_restore_download_queue()` so the active
+  video resumes and the rest of the queue continues. The right-click
   `PopupMenu` offers *Download video* for YouTube URLs in any list;
   `Settings.download_dir` defaults to `~/Downloads/AuroraX` and
   `Settings.download_quality_mode` defaults to `"ask"` (`DownloadOptionsDialog`
   with thumbnail, content type and quality), with `"youtube"` reusing
-  `youtube_quality`. Active jobs live in `App._download_jobs` (one at a time;
-  `App._download_queue` is a FIFO drained by `_start_next_download()` from the
-  done/error callbacks) and render as a progress row with thumbnail,
-  `Starting…`/`Paused`/`x of N · K queued` detail, pause/resume and cancel
-  buttons via `DownloadsPanel.update_progress()`.
+  `youtube_quality`. Active jobs live in `App._download_jobs` with
+  `App._download_active_task` (one at a time; `App._download_queue` is a FIFO
+  drained by `_start_next_download()` from the done/error callbacks) and render
+  as a progress row with thumbnail, `Starting…`/`Paused`/`x of N · K queued`
+  detail, pause/resume and cancel buttons via
+  `DownloadsPanel.update_progress()`.
 - The Downloads tab derives each local file's thumbnail from the `[video_id]`
   suffix yt-dlp adds to saved filenames (`downloads.thumbnail_url_for_filename`)
   and attaches it as the item's `logo`, so the shared `LogoService` caches and
@@ -268,15 +283,16 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   backed by the existing SQLite `saved_playlists` table (filtered to YouTube
   playlist URLs), and drills into one playlist in the same `MediaListView`
   with a back row (`← Playlists`) and breadcrumb. Save / unsave, Play all,
-  Add all, selected **Download** / **Watch Later** buttons and right-click
-  Download all are wired in the panel/App; the toolbar groups actions into
-  compact rows (Play all + Add all + add selected + star + Download; results
-  stepper + Watch Later/copy/refresh; playlist-only Save/Saved row). The
-  Download button routes selected playlist rows through
-  `App._download_playlists` and selected videos through `App._download_items`;
-  Watch Later calls `App._save_for_later`. Download all expands the playlist
-  on `TaskRunner` before queueing its videos through the normal sequential
-  download pipeline.
+  Add all, **Select all**, selected **Download** / **Watch Later** buttons and
+  right-click Download all are wired in the panel/App; the toolbar groups
+  actions into compact rows (Play all + Add all + add selected + star +
+  Download; results stepper + Select all + Watch Later/copy/refresh;
+  playlist-only Save/Saved row). Select all calls
+  `MediaListView.set_selected_indices()` for batch actions. The Download button
+  routes selected playlist rows through `App._download_playlists` and selected
+  videos through `App._download_items`; Watch Later calls
+  `App._save_for_later`. Download all expands the playlist on `TaskRunner`
+  before queueing its videos through the normal sequential download pipeline.
 - Settings has `youtube_remember_query` (default `True`). When off, the settings
   loader, `App._apply_settings_changes()` and the YouTube panel all clear
   `youtube_last_query`; the panel neither restores nor saves a search query.

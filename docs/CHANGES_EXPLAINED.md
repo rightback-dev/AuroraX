@@ -195,8 +195,8 @@ The YouTube tab is arranged in rows, top to bottom:
 2. Full-width `Videos / Music / Playlists` mode switch (so all three labels
    fit at the 372 px panel width).
 3. `Play all` + `Add all` + Add selected + Star + Download grouped together.
-4. `Results − [number] +` on the left and Watch Later + Copy + Refresh on the
-   right.
+4. `Results − [number] +` on the left and Select all + Watch Later + Copy +
+   Refresh on the right.
 5. Playlist-only row: `Save` / `Saved` + `Saved playlists` (hidden outside
    Playlists mode).
 6. `Quality` row with its five buttons.
@@ -1011,7 +1011,7 @@ assert the placeholders are still visible right after building the TV panel and
 after resetting its filters.
 
 
-## 11. Current-track search, renaming downloads and interrupted-download cleanup
+## 11. Current-track search, renaming downloads, resumable downloads and YouTube toolbar
 
 ### 11.1 Search what is playing on the YouTube tab
 
@@ -1059,38 +1059,60 @@ selected, and the file's extension is always kept.
 - Other tabs do not expose Rename yet; the action appears only where a panel
   provides a rename handler (currently Downloads).
 
-### 11.3 Clean up downloads interrupted by closing the app
+### 11.3 Resume interrupted downloads after closing the app
 
-Closing AuroraX while a download is running now:
+Closing AuroraX while a download is running no longer throws the work away.
+The app now treats an interrupted download like a paused one that can survive
+a restart:
 
-1. Cancels the active download control (killing the yt-dlp/ffmpeg process
-   group, exactly like the Cancel button) so it cannot keep writing in the
-   background.
-2. Drops any queued downloads that have not started yet.
-3. Removes yt-dlp/ffmpeg temporary leftovers from the downloads folder.
+1. When the app closes, it **interrupts** the active yt-dlp/ffmpeg process
+   (killing it so it cannot keep writing in the background) but **keeps** its
+   partial files.
+2. The active job and every queued job are saved to
+   `<AURORAX_HOME>/data/download_queue.json` in running order, together with
+   the URL, title, download folder, quality, content type (`video`,
+   `video_only` or `audio_only`) and batch position.
+3. On the next launch, AuroraX reloads that queue and starts the interrupted
+   video again with yt-dlp's `--continue` support. Because the partial files
+   are still there, it carries on from roughly where it stopped instead of
+   starting at 0%, then continues the remaining queued videos in order.
 
-The same cleanup runs once at startup, so even if the app was killed
-forcefully (task manager, crash, shutdown) leftovers from the previous run are
-removed before the Downloads tab scans the folder.
+Where the files live:
 
-What is deleted, and what is safe?
+- **Partial media** stays in a hidden `.incomplete/` subfolder inside your
+  downloads folder (`~/Downloads/AuroraX/.incomplete/` by default). This keeps
+  the main Downloads view tidy while staying on the same filesystem, so moving
+  the finished file into place is instant. yt-dlp is told about it with
+  `--paths temp:<folder>/.incomplete` and its output template is relative so
+  the final media still lands in the normal downloads folder.
+- **Queue state** is small metadata stored in `data/download_queue.json` with
+  the same atomic write helper used for settings and the working playlist. A
+  corrupt or half-written state file is moved aside as
+  `download_queue.json.corrupt` and the app simply starts with an empty queue.
 
-- Deleted: `.part` files, `.ytdl` fragment state files, `.part-Frag…` fragment
-  files, and ffmpeg post-processing files named like
-  `Title [video_id].temp.mp4` / `Title [video_id].orig.mp4`.
-- Kept: every completed `.mp4` / `.m4a` / media file and unrelated files.
-- The `.temp`/`.orig` rule only applies when the yt-dlp `[video_id]` marker is
-  present, so a completed download you renamed to something like
-  `holiday.temp.mp4` is not mistaken for a leftover temporary file.
-- The Downloads list also skips temporary artefacts while a download is active,
-  so only finished files appear as playable rows.
+What still cleans up, and what is safe?
+
+- **Cancel** on a progress row is different from closing: cancelling deletes
+  that job's partial files from `.incomplete/` and removes it from the queue,
+  then starts the next item. A failed download also clears its partials.
+- After a completed download, any leftover temporary files in `.incomplete/`
+  are cleared and the finished file is moved into the downloads folder.
+- At startup, AuroraX removes orphaned temporary files (`.part`, `.ytdl`,
+  `.part-Frag…`, and ffmpeg `.temp`/`.orig` files next to a yt-dlp `[video_id]`
+  marker) when no saved queue needs them. If a saved queue is present,
+  `.incomplete/` is kept so the active download can resume.
+- Completed media is never deleted, including files you renamed to something
+  like `holiday.temp.mp4`. The Downloads list also hides temporary files while
+  a download is active, so only finished files appear as playable rows.
+- On Windows the `.incomplete` folder is also marked hidden on a best-effort
+  basis.
 
 
-### 11.4 Download and Watch Later buttons on the YouTube tab
+### 11.4 Download, Watch Later and Select all buttons on the YouTube tab
 
 The YouTube tab's playback row now has a **Download** icon button (after
-Star), and its results row has a **Watch Later** bookmark button (before Copy
-and Refresh). Both act on the selected row(s):
+Star), and its results row has a **Select all** button plus a **Watch Later**
+bookmark button (before Copy and Refresh). All act on the selected row(s):
 
 - **Download**: selected video rows go into the normal download queue
   (quality prompt or the reused YouTube quality setting); selected playlist
@@ -1102,6 +1124,11 @@ and Refresh). Both act on the selected row(s):
   every selected item is already saved there, clicking the button removes
   them again, matching the right-click *Save for Later* action. Works for
   videos, playlists and rows in the Saved playlists view.
-- Both buttons are disabled while the results list is empty and reuse the
-  existing download / Watch Later wiring instead of duplicating download or
-  database code.
+- Download and Watch Later are disabled while the results list is empty and
+  reuse the existing download / Watch Later wiring instead of duplicating
+  download or database code.
+- **Select all** (the checkbox-with-tick icon that fills the remaining gap in
+  the results row) selects every row in the current list and reports e.g.
+  `Selected all 12 results.` in the status line, so you can select all search
+  results and then press Download or Watch Later for a batch action. It is
+  disabled when the list is empty.

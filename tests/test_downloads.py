@@ -6,8 +6,11 @@ import pytest
 from aurorax.services.downloads import (
     DownloadCancelled,
     DownloadControl,
+    DownloadInterrupted,
     build_download_command,
+    clear_incomplete_downloads,
     download_youtube,
+    incomplete_dir,
 )
 from aurorax.services.ytdlp import YtDlpError
 
@@ -49,7 +52,10 @@ def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
         "https://youtu.be/abc123", "/tmp/AuroraX", "720p", kind="video_only",
     )
     assert "bestaudio" not in video_cmd[video_cmd.index("-f") + 1]
-    assert cmd[cmd.index("-o") + 1] == "/tmp/AuroraX/%(title).150B [%(id)s].%(ext)s"
+    assert "--continue" in cmd
+    assert cmd[cmd.index("-o") + 1] == "%(title).150B [%(id)s].%(ext)s"
+    paths = [cmd[index + 1] for index, value in enumerate(cmd) if value == "-P"]
+    assert paths == ["/tmp/AuroraX", "temp:/tmp/AuroraX/.incomplete"]
     assert cmd[-1] == "https://youtu.be/abc123"
 
 
@@ -125,6 +131,9 @@ def test_download_youtube_cancel_cleans_partial_files(tmp_path):
     control.cancel()
 
     def fake_popen(_command):
+        incomplete = incomplete_dir(tmp_path)
+        incomplete.mkdir(parents=True, exist_ok=True)
+        (incomplete / "video.f137.mp4.part").write_bytes(b"partial")
         (tmp_path / "video.f137.mp4.part").write_bytes(b"partial")
         return FakeProcess([], code=-9)
 
@@ -136,14 +145,47 @@ def test_download_youtube_cancel_cleans_partial_files(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_download_youtube_raises_on_failure(tmp_path, monkeypatch):
+def test_download_youtube_interrupt_preserves_partial_for_resume(tmp_path):
+    control = DownloadControl()
+
+    class InterruptingStdout:
+        def __iter__(self):
+            yield "[download]  10.0% of 10MiB\n"
+            control.interrupt()
+
+    class InterruptingProcess:
+        stdout = InterruptingStdout()
+
+        def wait(self, timeout=None):
+            return -9
+
     def fake_popen(_command):
+        incomplete = incomplete_dir(tmp_path)
+        incomplete.mkdir(parents=True, exist_ok=True)
+        (incomplete / "video.f137.mp4.part").write_bytes(b"partial")
+        return InterruptingProcess()
+
+    with pytest.raises(DownloadInterrupted):
+        download_youtube(
+            "https://youtu.be/abc123", tmp_path, "720p",
+            control=control, spawner=fake_popen,
+        )
+    assert control.interrupted is True
+    assert (incomplete_dir(tmp_path) / "video.f137.mp4.part").read_bytes() == b"partial"
+
+
+def test_download_youtube_raises_on_failure_and_cleans_partials(tmp_path, monkeypatch):
+    def fake_popen(_command):
+        incomplete = incomplete_dir(tmp_path)
+        incomplete.mkdir(parents=True, exist_ok=True)
+        (incomplete / "video.f137.mp4.part").write_bytes(b"partial")
         return FakeProcess(["ERROR: Video unavailable"], code=1)
 
     with pytest.raises(YtDlpError, match="Video unavailable"):
         download_youtube(
             "https://youtu.be/abc123", tmp_path, "720p", spawner=fake_popen,
         )
+    assert not incomplete_dir(tmp_path).exists()
 
 
 def test_video_id_and_thumbnail_url_from_filename():
@@ -227,6 +269,17 @@ def test_partial_download_patterns_and_cleanup(tmp_path):
     assert {path.name for path in tmp_path.iterdir()} == set(completed_names)
     assert cleanup_partial_downloads(tmp_path) == []
     assert cleanup_partial_downloads(tmp_path / "missing") == []
+
+    incomplete = incomplete_dir(tmp_path)
+    incomplete.mkdir()
+    (incomplete / "Video [abc12345678].f137.mp4.part").write_bytes(b"partial")
+    removed_incomplete = clear_incomplete_downloads(tmp_path)
+    assert {path.name for path in removed_incomplete} == {
+        "Video [abc12345678].f137.mp4.part"
+    }
+    assert not incomplete.exists()
+    assert {path.name for path in tmp_path.iterdir()} == set(completed_names)
+    assert clear_incomplete_downloads(tmp_path) == []
 
 
 def test_renamed_file_path_keeps_extension_and_validates(tmp_path):
