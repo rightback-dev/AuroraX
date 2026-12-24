@@ -20,12 +20,16 @@ class FakeProcess:
 def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
     monkeypatch.setattr(
         "aurorax.services.downloads.ytdlp_executable",
-        lambda: ["/usr/bin/yt-dlp"],
+        lambda: ["/usr/bin/python3", "-m", "yt_dlp"],
     )
     cmd = build_download_command("https://youtu.be/abc123", "/tmp/AuroraX", "480p")
-    assert cmd[:2] == ["/usr/bin/yt-dlp", "--no-playlist"]
+    assert cmd[:4] == ["/usr/bin/python3", "-m", "yt_dlp", "--no-playlist"]
     assert "-f" in cmd
-    assert cmd[cmd.index("-f") + 1] == "best[height<=480][ext=mp4]/best[height<=480]"
+    assert cmd[cmd.index("-f") + 1] == (
+        "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/"
+        "bestvideo[height<=480]+bestaudio/best[height<=480]/best"
+    )
+    assert "--merge-output-format" in cmd
     assert cmd[cmd.index("-o") + 1] == "/tmp/AuroraX/%(title).150B [%(id)s].%(ext)s"
     assert cmd[-1] == "https://youtu.be/abc123"
 
@@ -68,3 +72,14 @@ def test_download_youtube_raises_on_failure(tmp_path, monkeypatch):
         download_youtube(
             "https://youtu.be/abc123", tmp_path, "720p", spawner=fake_popen,
         )
+
+
+def test_build_download_command_with_real_executable():
+    from aurorax.services.ytdlp import ytdlp_executable
+
+    exe = ytdlp_executable()
+    assert exe is not None
+    parts = exe.split() if isinstance(exe, str) else list(exe)
+    cmd = build_download_command("https://youtu.be/abc123", "/tmp/AuroraX", "720p")
+    assert cmd[: len(parts)] == parts
+    assert all(len(part) > 1 for part in cmd[: len(parts)])

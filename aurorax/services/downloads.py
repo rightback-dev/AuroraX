@@ -18,14 +18,15 @@ from aurorax.services.ytdlp import YtDlpError, normalize_youtube_quality, ytdlp_
 
 log = logging.getLogger(__name__)
 
-# Progressive (video + audio in one file) formats avoid requiring ffmpeg to
-# merge DASH streams, so downloaded files play immediately in mpv.
+# YouTube usually serves DASH video-only + audio-only streams, so request the
+# best H.264/AAC pair at each cap and let yt-dlp merge them into one MP4; the
+# trailing ``/best[height<=N]`` fallback still works when ffmpeg is absent.
 _FORMAT_BY_QUALITY = {
-    "360p": "best[height<=360][ext=mp4]/best[height<=360]",
-    "480p": "best[height<=480][ext=mp4]/best[height<=480]",
-    "720p": "best[height<=720][ext=mp4]/best[height<=720]",
-    "1080p": "best[height<=1080][ext=mp4]/best[height<=1080]",
-    "best": "best[ext=mp4]/best",
+    "360p": "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best",
+    "480p": "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
+    "720p": "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+    "1080p": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+    "best": "bestvideo+bestaudio/best",
 }
 _FILENAME_TEMPLATE = "%(title).150B [%(id)s].%(ext)s"
 _PROGRESS_RE = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
@@ -45,14 +46,16 @@ def build_download_command(url: str, folder: str | Path, quality: str) -> list[s
         raise YtDlpError(
             "yt-dlp was not found — install it with: pip install -r requirements.txt"
         )
+    parts = executable.split() if isinstance(executable, str) else list(executable)
     target = Path(folder).expanduser() / _FILENAME_TEMPLATE
     return [
-        *executable,
+        *parts,
         "--no-playlist",
         "--newline",
         "--no-warnings",
         "--no-progress",
         "--print", "after_move:filepath",
+        "--merge-output-format", "mp4",
         "-f", download_format(quality),
         "-o", str(target),
         url,
@@ -109,7 +112,10 @@ def download_youtube(
 
     if code != 0:
         error = next((line for line in reversed(lines) if "ERROR:" in line), "")
-        raise YtDlpError(error.split("ERROR:", 1)[-1].strip() or "Download failed.")
+        if error:
+            raise YtDlpError(error.split("ERROR:", 1)[-1].strip())
+        tail = " | ".join(lines[-3:]) if lines else "no output"
+        raise YtDlpError(f"Download failed: {tail}")
 
     # yt-dlp prints the final absolute path thanks to --print after_move:filepath.
     for line in reversed(lines):
