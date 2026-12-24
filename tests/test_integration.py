@@ -727,26 +727,22 @@ def test_mini_mode_and_queue_dialog_close_button(tmp_path, monkeypatch):
         assert not app.control_bar.winfo_ismapped()
         assert app._mini_bar.winfo_ismapped()
         assert app.winfo_width() == 340 and app.winfo_height() == 230
-        # The transport is centred both horizontally and vertically inside the
-        # mini window's video area, as a normal child (no separate popup).
-        view, bar = app.video_view, app._mini_bar
-        assert abs(
-            (bar.winfo_rootx() + bar.winfo_width() // 2)
-            - (view.winfo_rootx() + view.winfo_width() // 2)
-        ) <= 2
-        assert abs(
-            (bar.winfo_rooty() + bar.winfo_height() // 2)
-            - (view.winfo_rooty() + view.winfo_height() // 2)
-        ) <= 2
+        # The transport is docked inside the mini window (part of its layout).
+        assert app._mini_bar.winfo_rootx() >= app.winfo_rootx()
+        assert (
+            app._mini_bar.winfo_rooty() + app._mini_bar.winfo_height()
+            <= app.winfo_rooty() + app.winfo_height()
+        )
         assert not hasattr(app, "_mini_window")
 
         app.geometry("+300+200")
         app.update_idletasks()
         app.update()
-        assert abs(
-            (bar.winfo_rootx() + bar.winfo_width() // 2)
-            - (view.winfo_rootx() + view.winfo_width() // 2)
-        ) <= 2
+        assert app._mini_bar.winfo_rootx() >= app.winfo_rootx()
+        assert (
+            app._mini_bar.winfo_rooty() + app._mini_bar.winfo_height()
+            <= app.winfo_rooty() + app.winfo_height()
+        )
 
         app._toggle_mini_mode()
         app.update_idletasks()

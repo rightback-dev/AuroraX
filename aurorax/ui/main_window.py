@@ -475,20 +475,21 @@ class App(ctk.CTk):
         self.control_bar.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 12))
 
     def _build_mini_bar(self, icons: dict) -> None:
-        """Compact transport centred in the mini window's video area.
+        """Compact transport docked inside the mini window, below the video.
 
-        Being a normal child of ``VideoView`` (rather than a floating toplevel)
-        means it moves with the window natively with no separate window or lag.
-        A rectangular card avoids the square black corner backing that rounded
-        frames leave over video.
+        Being a normal child widget (rather than a floating toplevel) means it
+        moves with the window natively — no separate window, no lag, no shape
+        syncing and no square backing around rounded corners over the video.
         """
         from aurorax.ui.widgets import tool_button
 
         bar = ctk.CTkFrame(
-            self.video_view, fg_color=theme.SURFACE_2,
-            corner_radius=0, border_width=1, border_color=theme.BORDER,
+            self, fg_color=theme.SURFACE_2, corner_radius=12,
+            border_width=1, border_color=theme.BORDER,
         )
         self._mini_bar = bar
+        bar.grid(row=2, column=0, sticky="ew", padx=8, pady=(0, 8))
+        bar.grid_remove()
         inner = ctk.CTkFrame(bar, fg_color="transparent")
         inner.pack(expand=True)
         for icon, command in (
@@ -508,9 +509,6 @@ class App(ctk.CTk):
             if icon == "play_dark":
                 self._mini_btn_play = button
             button.pack(side="left", padx=(3, 3), pady=3)
-        bar.place(relx=0.5, rely=0.5, anchor="center")
-        bar.place_forget()
-        bar.lift()
         self.controller.subscribe(self._sync_mini_bar)
 
     def _sync_mini_bar(self) -> None:
@@ -558,9 +556,7 @@ class App(ctk.CTk):
             self.attributes("-topmost", True)
         except tk.TclError:
             pass
-        self._mini_bar.place(relx=0.5, rely=0.5, anchor="center")
-        self._mini_bar.lift()
-        self._refresh_video()
+        self._mini_bar.grid()
         self._sync_mini_bar()
 
     def _exit_mini_mode(self) -> None:
@@ -568,8 +564,7 @@ class App(ctk.CTk):
             return
         self._mini_mode = False
         if self._mini_bar is not None:
-            self._mini_bar.place_forget()
-        self._refresh_video()
+            self._mini_bar.grid_remove()
         self.header.grid()
         self.nav.grid()
         self.tabs.grid()
@@ -697,8 +692,7 @@ class App(ctk.CTk):
                 and self.controller.status is PlaybackStatus.PLAYING
             )
         idle = (
-            not self._mini_mode
-            and not audio_active
+            not audio_active
             and logo_image is None
             and not show_art
             and (

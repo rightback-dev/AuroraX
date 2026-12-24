@@ -193,11 +193,9 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   chrome, lowers `minsize`, places a 340×230 always-on-top window at the right
   edge with a compact transport (`_mini_bar`), and keeps `VideoView` / mpv's
   surface mapped; exiting restores the previous geometry and topmost state.
-  The mini transport is a normal child of `VideoView`, centred with `place`
-  over the video stage and hidden in normal mode, so it moves with the window
-  natively without a separate toplevel or position syncing; the idle
-  placeholder is suppressed while mini mode is active. `dialogs._centre()`
-  falls back to the screen centre whenever a modal
+  The mini transport is a normal docked child row (`_mini_bar` at grid row 2),
+  so it moves with the window natively without a separate toplevel or position
+  syncing. `dialogs._centre()` falls back to the screen centre whenever a modal
   is larger than its owner window (mini mode), so the normal window `×` quit
   confirmation fits cleanly.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
