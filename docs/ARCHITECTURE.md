@@ -31,6 +31,7 @@ aurorax/
     ytdlp.py               YouTube search/expansion, quality formats, stream resolve
     epg.py                 downloads/caches XMLTV guides under data/epg, remaps stale URLs
     now_playing.py         station providers (RTL 102.5, Radio Italia, Radio Bruno) + EPG
+    downloads.py           streaming yt-dlp downloads to a local folder
   ui/                    tkinter/CustomTkinter. Thin: reads controller state, calls
                           controller commands. No playback logic lives here.
     main_window.py        header, three-column workspace, compact transport bar
@@ -43,7 +44,8 @@ aurorax/
     media_list.py          Canvas-based flat list: logos, stars, multi-selection,
                            drag reordering, batch shortcuts and context menu
     panels/  playlist_panel.py  folder_panel.py  recent_panel.py
-             favorites_panel.py  watch_later_panel.py  radio_panel.py
+             favorites_panel.py  watch_later_panel.py  downloads_panel.py
+             radio_panel.py
              tv_panel.py  youtube_panel.py
 ```
 
@@ -102,7 +104,7 @@ three-column body and a compact `ControlBar(show_now=False)` transport bar. The
 columns are `NavigationSidebar` on the left, `VideoView` in the middle and a
 `LibrarySidebar` content card on the right; panels live only inside that card.
 `sidebar.SECTIONS` defines the order and grouping (Library, then Live & Online)
-and also drives the `Alt+1…8` shortcuts. Below a 1060 px window width the
+and also drives the `Alt+1…9` shortcuts. Below a 1060 px window width the
 navigation collapses to a 64 px icon rail (`_sync_nav_width`). The fullscreen
 overlay reuses `ControlBar(show_now=True)` on top of the video, keeping the
 now-playing row and favourite toggle.
@@ -198,6 +200,14 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   syncing. `dialogs._centre()` falls back to the screen centre whenever a modal
   is larger than its owner window (mini mode), so the normal window `×` quit
   confirmation fits cleanly.
+- YouTube downloads live in `services/downloads.py` (streaming yt-dlp process,
+  progressive single-file formats, progress via `SimpleQueue` drained in
+  `_pump()`). The right-click `PopupMenu` offers *Download video* for YouTube
+  URLs in any list; `Settings.download_dir` defaults to
+  `~/Downloads/AuroraX` and `Settings.download_quality_mode` defaults to
+  `"ask"` (`DownloadQualityDialog`), with `"youtube"` reusing
+  `youtube_quality`. `DownloadsPanel` scans the folder with `MEDIA_EXTS` and
+  confirms deletions on the Tk thread.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`

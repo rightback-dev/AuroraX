@@ -1,0 +1,136 @@
+"""Files downloaded from YouTube, shown as a browsable local folder."""
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import customtkinter as ctk
+
+from aurorax.config import MEDIA_EXTS
+from aurorax.core.models import MediaItem
+from aurorax.services.controller import PlayerController
+from aurorax.services.logos import LogoService
+from aurorax.storage.history import HistoryStore
+from aurorax.storage.settings import Settings
+from aurorax.ui import dialogs
+from aurorax.ui.icons import get_icons
+from aurorax.ui.media_list import MediaListView
+from aurorax.ui.panels import add_selected_to_favorites
+from aurorax.ui.widgets import tool_button
+
+log = logging.getLogger(__name__)
+
+
+class DownloadsPanel(ctk.CTkFrame):
+    def __init__(
+        self, master, controller: PlayerController, settings: Settings,
+        history: HistoryStore, logos: LogoService, *, on_add_to_playlist=None,
+        icons: dict | None = None,
+    ) -> None:
+        super().__init__(master, fg_color="transparent")
+        self._c = controller
+        self._settings = settings
+        self._history = history
+        self._on_add_to_playlist = on_add_to_playlist
+        self._icons = icons or get_icons()
+
+        self.grid_rowconfigure(1, weight=1)
+        self.grid_columnconfigure(0, weight=1)
+
+        toolbar = ctk.CTkFrame(self, fg_color="transparent")
+        toolbar.grid(row=0, column=0, sticky="ew", padx=(8, 8), pady=(10, 4))
+        self._tool(toolbar, "Open Folder", "folder", self._open_folder, kind="primary",
+                   tooltip="Open the downloads folder in your file manager")
+        self._tool(toolbar, "Remove", "remove", self._remove_selected,
+                   tooltip="Delete selected download(s) from disk")
+        self._tool(toolbar, "Clear", "trash", self._clear, kind="danger",
+                   tooltip="Delete all downloaded files")
+        self._tool(toolbar, "", "star", self._star_selected,
+                   tooltip="Add selected download(s) to Favorites")
+
+        self.list_view = MediaListView(
+            self, self._play_from, empty_text="Right-click a YouTube video → Download to save it here.",
+            search_placeholder="Search downloads…",
+            history=history, logos=logos,
+        )
+        self.list_view.grid(row=1, column=0, sticky="nsew")
+        self.refresh()
+
+    def _tool(self, parent, text: str, icon: str, command, *, kind: str = "secondary",
+              tooltip: str | None = None) -> ctk.CTkButton:
+        button = tool_button(
+            parent, self._icons, label=text, icon=icon, command=command,
+            kind=kind, tooltip_text=tooltip or text or None,
+        )
+        button.pack(side="left", padx=(0, 4))
+        return button
+
+    def refresh(self) -> None:
+        """Scan the configured downloads folder (newest first)."""
+        folder = self._settings.effective_download_dir
+        if not folder.is_dir():
+            self.list_view.set_items(())
+            return
+        try:
+            paths = [
+                path for path in folder.iterdir()
+                if path.is_file() and path.suffix.lower() in MEDIA_EXTS
+            ]
+        except OSError:
+            log.debug("could not scan downloads folder %s", folder, exc_info=True)
+            self.list_view.set_items(())
+            return
+        paths.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+        self.list_view.set_items([MediaItem.from_path(path) for path in paths])
+
+    def _play_from(self, index: int) -> None:
+        self._c.play_items(self.list_view.items, start=index)
+
+    def _star_selected(self) -> None:
+        add_selected_to_favorites(self)
+
+    def _remove_selected(self) -> None:
+        items = self.list_view.selected_items()
+        if not items:
+            return
+        self._delete_files(items)
+
+    def _clear(self) -> None:
+        items = self.list_view.items
+        if not items:
+            return
+        self._delete_files(items)
+
+    def _delete_files(self, items) -> None:
+        noun = "file" if len(items) == 1 else "files"
+        if not dialogs.ask_yes_no(
+            self, "Remove Downloads", f"Permanently delete {len(items)} {noun} from disk?"
+        ):
+            return
+        failed = []
+        for item in items:
+            try:
+                Path(item.uri).unlink()
+            except OSError as exc:
+                failed.append(f"{item.title}: {exc}")
+        if failed:
+            dialogs.show_error(
+                self, "Remove Downloads", "Could not delete:\n" + "\n".join(failed[:5]),
+            )
+        self.refresh()
+
+    def _open_folder(self) -> None:
+        folder = self._settings.effective_download_dir
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if sys.platform.startswith("win"):
+                os.startfile(str(folder))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(folder)])
+            else:
+                subprocess.Popen(["xdg-open", str(folder)])
+        except OSError as exc:
+            dialogs.show_error(self, "Open Downloads", f"Could not open the folder: {exc}")

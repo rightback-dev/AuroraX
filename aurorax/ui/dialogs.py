@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import tkinter as tk
 import webbrowser
+from pathlib import Path
+from tkinter import filedialog
 from typing import Any, Sequence
 
 import customtkinter as ctk
 
 from aurorax import __version__, config
+from aurorax.storage.settings import YT_QUALITIES
 from aurorax.ui import icons, theme
 from aurorax.ui.widgets import styled_entry
 
@@ -207,6 +210,31 @@ class MessageDialog(_ModalDialog):
         icon_name = icon or {"error": "error", "question": "question"}.get(kind, "info")
         self._header(icon_name, title, message, tone=tone)
         self._footer(choices or [("OK", "ok")], row=1, bind_return=True)
+
+
+class DownloadQualityDialog(_ModalDialog):
+    """Ask which quality to use for a one-off YouTube download."""
+
+    def __init__(self, parent, title: str = "Download video") -> None:
+        super().__init__(parent, "Download quality")
+        self._header(
+            "youtube", title, "Choose the quality for this download:",
+            tone="accent",
+        )
+        self._quality_var = ctk.StringVar(value="720p")
+        ctk.CTkSegmentedButton(
+            self._body, values=list(YT_QUALITIES), variable=self._quality_var,
+            height=34, corner_radius=9, font=theme.font(11),
+            fg_color=theme.SURFACE_2, selected_color=theme.ACCENT_SOFT,
+            selected_hover_color=theme.ACCENT_SOFT_HOVER,
+            unselected_color=theme.SURFACE_2,
+            unselected_hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT, text_color_disabled=theme.TEXT_DIM,
+        ).grid(row=1, column=0, sticky="ew", pady=(16, 0))
+        self._footer([("Cancel", None), ("Download", "ok")], row=2, bind_return=True)
+
+    def _ok(self) -> None:
+        self._finish(self._quality_var.get())
 
 
 def show_error(parent, title: str, message: str) -> None:
@@ -666,8 +694,42 @@ class SettingsDialog(_ModalDialog):
             self._clear_confirm_var, last=True,
         )
 
+        # ------------------------------------------------------------- Downloads
+        card = self._section(scroll, 10, "Downloads")
+        self._download_dir_var = ctk.StringVar(value=str(settings.effective_download_dir))
+        self._row_text(
+            card, 0, "Download folder",
+            "Where downloaded YouTube videos are saved (~/Downloads/AuroraX by default).",
+            wrap=210,
+        )
+        folder_row = ctk.CTkFrame(card, fg_color="transparent")
+        folder_row.grid(row=0, column=1, sticky="e", padx=(0, 14))
+        styled_entry(
+            folder_row, textvariable=self._download_dir_var,
+            width=150, height=30, font_size=10,
+        ).pack(side="left", padx=(0, 4))
+        ctk.CTkButton(
+            folder_row, text="…", width=30, height=30, corner_radius=9,
+            border_spacing=0, font=theme.font(12, "bold"),
+            fg_color=theme.SURFACE_3, hover_color=theme.BORDER,
+            text_color=theme.TEXT, command=self._browse_download_dir,
+        ).pack(side="left")
+        self._divider(card, 1)
+        self._dl_quality_labels = {
+            "Ask each time": "ask", "Use YouTube quality": "youtube",
+        }
+        current_dl_label = (
+            "Use YouTube quality"
+            if settings.download_quality_mode == "youtube" else "Ask each time"
+        )
+        self._dl_quality_var = self._choice_row(
+            card, 2, "Download quality",
+            "Ask each time prompts before every download; otherwise reuse the YouTube quality setting.",
+            list(self._dl_quality_labels), current_dl_label, last=True, width=148,
+        )
+
         # ---------------------------------------------------------------- About
-        card = self._section(scroll, 10, "About")
+        card = self._section(scroll, 12, "About")
         about = ctk.CTkFrame(card, fg_color="transparent")
         about.grid(row=0, column=0, sticky="ew", padx=14, pady=12)
         about.grid_columnconfigure(0, weight=1)
@@ -754,11 +816,12 @@ class SettingsDialog(_ModalDialog):
         return switch
 
     def _choice_row(self, parent, row: int, title: str, description: str,
-                    labels: list[str], current: str, *, last: bool = False):
+                    labels: list[str], current: str, *, last: bool = False,
+                    width: int = 108):
         self._row_text(parent, row, title, description, wrap=210)
         var = ctk.StringVar(value=current)
         menu = ctk.CTkOptionMenu(
-            parent, values=list(labels), variable=var, width=108, height=32,
+            parent, values=list(labels), variable=var, width=width, height=32,
             corner_radius=10, font=theme.font(11), dropdown_font=theme.font(11),
             fg_color=theme.SURFACE_3, button_color=theme.BORDER,
             button_hover_color=theme.SURFACE_2, text_color=theme.TEXT,
@@ -803,8 +866,20 @@ class SettingsDialog(_ModalDialog):
                 text_color=theme.ERROR_TEXT if enabled else theme.TEXT_DIM,
             )
 
+    def _browse_download_dir(self) -> None:
+        chosen = filedialog.askdirectory(
+            parent=self, title="Choose download folder",
+            initialdir=self._download_dir_var.get() or str(Path.home() / "Downloads"),
+        )
+        if chosen:
+            self._download_dir_var.set(chosen)
+
     def _ok(self) -> None:
         self._finish({
+            "download_dir": self._download_dir_var.get().strip(),
+            "download_quality": self._dl_quality_labels.get(
+                self._dl_quality_var.get(), "ask"
+            ),
             "enable_ytdl": bool(self._ytdl_var.get()),
             "confirm_exit": bool(self._confirm_var.get()),
             "confirm_clear_queue": bool(self._clear_confirm_var.get()),

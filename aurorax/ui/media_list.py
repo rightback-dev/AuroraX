@@ -16,6 +16,7 @@ import customtkinter as ctk
 from aurorax.core.formatting import format_time
 from aurorax.core.models import MediaItem
 from aurorax.services.logos import LogoService
+from aurorax.services.ytdlp import is_youtube_url
 from aurorax.storage.history import HistoryStore
 from aurorax.ui import theme
 from aurorax.ui.popup_menu import PopupMenu
@@ -71,6 +72,7 @@ class MediaListView(ctk.CTkFrame):
         self.on_delete: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_save_later: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_reset_position: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_download: Callable[[tuple[MediaItem, ...]], None] | None = None
         self._group_min_x = int(group_min_x)
         self._group_fraction = float(group_fraction)
         self._show_header_count = bool(show_header_count)
@@ -749,6 +751,12 @@ class MediaListView(ctk.CTkFrame):
             entries.append(("Save for Later", lambda: self.on_save_later(items)))
         if callable(self.on_reset_position):
             entries.append(("Start from beginning", lambda: self.on_reset_position(items)))
+        yt_items = tuple(item for item in items if is_youtube_url(item.uri))
+        if yt_items and callable(self.on_download):
+            entries.append((
+                "Download video" if len(yt_items) == 1 else f"Download {len(yt_items)} videos",
+                lambda: self.on_download(yt_items),
+            ))
         if callable(self.on_delete):
             entries.append((None, lambda: None))
             entries.append((

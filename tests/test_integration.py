@@ -643,6 +643,117 @@ def test_playlist_restores_on_restart_and_favorites_m3u_roundtrip(tmp_path, monk
         gc.unfreeze()
 
 
+def test_download_from_context_menu_and_downloads_panel(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from types import SimpleNamespace
+
+    import customtkinter as ctk
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+    from aurorax.ui.popup_menu import PopupMenu
+
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    monkeypatch.setattr(
+        "aurorax.storage.settings.Settings.effective_download_dir",
+        property(lambda _self: folder),
+    )
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        assert app.settings.download_quality_mode == "ask"
+
+        yt = MediaItem.from_uri(
+            "https://youtu.be/abc12345678", "Downloaded Episode",
+            kind=MediaKind.VIDEO,
+        )
+        app.history.record_play(yt, now=1.0)
+        app._select_section("Recent")
+        recent = app.recent_panel
+        recent.refresh()
+        recent.list_view.reveal_index(0)
+
+        # Right-click menu on a YouTube item in Recent offers Download.
+        captured = []
+        monkeypatch.setattr(PopupMenu, "show_at", lambda menu, _x, _y: captured.append(menu))
+        recent.list_view._on_right_click(
+            SimpleNamespace(x=120, y=22, x_root=20, y_root=20)
+        )
+
+        def buttons_in(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ctk.CTkButton):
+                    yield child
+                yield from buttons_in(child)
+
+        buttons = list(buttons_in(captured[-1]))
+        download_button = next(
+            b for b in buttons if b.cget("text") == "Download video"
+        )
+
+        # Ask-each-time quality dialog (mocked), then a fake successful download.
+        monkeypatch.setattr(
+            dialogs.DownloadQualityDialog, "show", lambda _self: "480p"
+        )
+        qualities = []
+        saved = folder / "Downloaded Episode [abc12345678].mp4"
+        saved.write_bytes(b"video")
+
+        def fake_download(url, target, quality, *, on_progress=None):
+            qualities.append((url, str(target), quality))
+            if on_progress:
+                on_progress(100.0)
+            return saved
+
+        monkeypatch.setattr("aurorax.ui.main_window.download_youtube", fake_download)
+        download_button.invoke()
+
+        import time
+        for _ in range(40):
+            time.sleep(0.02)
+            app.tasks._poll()
+            if qualities:
+                break
+        assert qualities == [(
+            yt.uri, str(folder), "480p",
+        )]
+        app.update_idletasks()
+        app.update()
+
+        downloads = app._ensure_panel("Downloads")
+        downloads.refresh()
+        assert [item.title for item in downloads.list_view.items] == [
+            "Downloaded Episode [abc12345678]"
+        ]
+
+        # Remove asks for confirmation first, then deletes the file from disk.
+        monkeypatch.setattr(dialogs, "ask_yes_no", lambda *_a, **_kw: False)
+        downloads.list_view.reveal_index(0)
+        downloads._remove_selected()
+        assert saved.is_file()
+        monkeypatch.setattr(dialogs, "ask_yes_no", lambda *_a, **_kw: True)
+        downloads._remove_selected()
+        assert not saved.exists()
+        assert list(downloads.list_view.items) == []
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_mini_close_confirmation_centers_on_screen(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

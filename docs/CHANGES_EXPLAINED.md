@@ -865,3 +865,21 @@ Its buttons are mute/unmute, previous, play/pause, next and restore.
 Closing from mini mode uses the window's normal `×` button; any dialog too big
 for the tiny mini window (such as "Something is playing. Quit anyway?") is
 centred on the screen instead of spilling over it.
+
+## 9. Downloading YouTube videos
+
+Right-click any YouTube video in **any** tab and choose **Download video**:
+AuroraX saves it into `~/Downloads/AuroraX` (changeable in Settings →
+Downloads) and shows the percentage in the header as it downloads.
+
+By default a small quality dialog asks which quality to use each time
+(360p / 480p / 720p / 1080p / Best). In Settings → Downloads you can switch to
+*Use YouTube quality* to skip that prompt and reuse the playback quality
+setting. Downloads run in the background, so you can keep using the app while
+they finish.
+
+The new **Downloads** section (`Alt+6`) lists everything in the download
+folder: double-click/Enter plays a file, search finds it, **Open Folder**
+opens your file manager, and **Remove** / **Clear** ask for confirmation before
+deleting files from disk. The usual right-click actions (Add to Playlist, Star,
+Download for YouTube links) also work there.

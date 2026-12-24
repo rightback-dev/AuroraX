@@ -47,6 +47,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Modals larger than their owner (e.g. quit confirmation in mini mode) now
   centre on the screen instead of overflowing the mini window.
 - Mini-player transport gained a mute/unmute button to the left of Previous.
+- **YouTube downloads & Downloads tab**: right-click any YouTube video in any
+  tab → *Download video*, with an optional quality prompt (default) or reuse of
+  the YouTube quality setting, streaming progress in the header, downloads
+  saved to `~/Downloads/AuroraX` (configurable), and a new Downloads section
+  with Open Folder, play, search, Remove/Clear with confirmation, Add to
+  Playlist and Star.
 - Mini-player transport is now a docked child bar inside the mini window
   instead of a floating shaped toplevel, so it moves with the window with no
   lag and no separate popup; closing uses the window's own `×`.

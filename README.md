@@ -40,6 +40,12 @@ stepper and the quality selector. Screenshots use demo data.*
   items, jump to one, move or remove queue entries
 - **Watch Later** tab for saved stream/playlist links (right-click → *Save for
   Later*), backed by the local SQLite database
+- **YouTube downloads** to `~/Downloads/AuroraX` (configurable in Settings):
+  right-click any YouTube video in **any tab** → *Download video*, choose the
+  quality each time (default) or reuse the YouTube playback quality, follow
+  progress in the header, and manage saved files in the **Downloads** tab
+  (play, search, Open Folder, Remove / Clear with confirmation, Add to
+  Playlist, Star)
 - **Drag & drop** media files, M3U playlists or stream URLs onto the window to
   append them to the Playlist (powered by `tkdnd`, included in the requirements)
 - A **TV** tab that loads a local M3U/M3U8 channel list (with logos and groups),
@@ -80,7 +86,8 @@ stepper and the quality selector. Screenshots use demo data.*
   timer, copy-link button, player full screen with mouse-activated auto-hiding
   controls and cursor (F11)
 - Settings (volume, last folder, YouTube query/mode/quality, radio sort,
-  playback speed, audio normalization, resume playback, window size, ...)
+  playback speed, audio normalization, resume playback, download folder and
+  quality mode, window size, ...)
   persisted between runs
 
 ### Keyboard & mouse shortcuts
@@ -89,13 +96,13 @@ stepper and the quality selector. Screenshots use demo data.*
 | --- | --- |
 | `Space`, `← / →`, `Shift+← / →` | Play/pause, seek |
 | `M`, `F` / `F11`, `Esc` | Mute, full screen, exit full screen |
-| `Alt+1…8` | Switch library section |
+| `Alt+1…9` | Switch library section |
 | `Ctrl+F`, `Ctrl+A` | Focus list search, select all visible rows |
 | `↑ / ↓`, `Shift+↑ / ↓` | Move selection, extend selection |
 | `Ctrl / Shift + Click` | Toggle / range-select multiple rows |
 | `Enter`, `Double-click` | Play selected item |
 | `Delete`, `S`, `A` | Remove, star, or add selected row(s) to Playlist |
-| Right-click | Context menu (Add, Star, Save for Later, Remove) |
+| Right-click | Context menu (Add, Star, Save for Later, Download video, Remove) |
 | `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist or Favorites |
 | `Q` | Open the Up Next queue |
 | `Ctrl+Shift+M` | Toggle the mini player |

@@ -133,6 +133,27 @@ def test_youtube_quality_and_mode_validation():
         assert Settings.from_dict({"youtube_search_mode": bad}).youtube_search_mode == "videos"
 
 
+def test_download_settings_defaults_and_validation():
+    from pathlib import Path
+
+    from aurorax.storage.settings import Settings
+
+    defaults = Settings()
+    assert defaults.download_dir == ""
+    assert defaults.download_quality_mode == "ask"
+    assert defaults.effective_download_dir == Path.home() / "Downloads" / "AuroraX"
+
+    custom = Settings.from_dict({
+        "download_dir": "~/My Videos",
+        "download_quality_mode": "youtube",
+    })
+    assert custom.download_dir == "~/My Videos"
+    assert custom.effective_download_dir == Path.home() / "My Videos"
+    assert custom.download_quality_mode == "youtube"
+    bad = Settings.from_dict({"download_quality_mode": "nope"})
+    assert bad.download_quality_mode == "ask"
+
+
 def test_theme_mode_validation():
     for mode in ("dark", "light", "system"):
         assert Settings.from_dict({"theme_mode": mode}).theme_mode == mode

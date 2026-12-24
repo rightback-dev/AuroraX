@@ -34,6 +34,7 @@ YT_QUALITIES = ("360p", "480p", "720p", "1080p", "best")
 YT_QUALITY_DEFAULT = "720p"
 _YT_MODES = ("videos", "music", "live")
 _RADIO_SORTS = ("clickcount", "votes", "bitrate", "name")
+_DOWNLOAD_QUALITY_MODES = ("ask", "youtube")
 THEME_MODES = ("dark", "light", "system")
 
 
@@ -55,6 +56,8 @@ class Settings:
     youtube_last_query: str = ""  # remembered between runs
     youtube_quality: str = YT_QUALITY_DEFAULT  # YouTube playback quality: 360p..1080p / best
     radio_sort: str = "clickcount"  # Radio Browser ordering: clickcount/votes/bitrate/name
+    download_dir: str = ""  # empty -> ~/Downloads/AuroraX
+    download_quality_mode: str = "ask"  # "ask" every time, or reuse youtube_quality
     resume_playback: bool = True  # remember position in local files / YouTube videos
     playback_speed: float = 1.0  # mpv playback speed (0.5x - 2.0x)
     audio_normalize: bool = False  # mpv dynaudnorm filter
@@ -74,6 +77,13 @@ class Settings:
     @property
     def repeat_mode(self) -> RepeatMode:
         return RepeatMode(self.repeat)
+
+    @property
+    def effective_download_dir(self) -> Path:
+        """Folder where downloaded videos are saved (defaults to ~/Downloads/AuroraX)."""
+        if self.download_dir.strip():
+            return Path(self.download_dir.strip()).expanduser()
+        return Path.home() / "Downloads" / "AuroraX"
 
     @classmethod
     def from_dict(cls, data: dict) -> "Settings":
@@ -109,6 +119,9 @@ class Settings:
             clean["theme_mode"] = defaults.theme_mode
         if clean["radio_sort"] not in _RADIO_SORTS:
             clean["radio_sort"] = defaults.radio_sort
+        if clean["download_quality_mode"] not in _DOWNLOAD_QUALITY_MODES:
+            clean["download_quality_mode"] = defaults.download_quality_mode
+        clean["download_dir"] = clean["download_dir"].strip()[:400]
         clean["playback_speed"] = max(0.5, min(2.0, clean["playback_speed"]))
         clean["youtube_last_query"] = clean["youtube_last_query"].strip()[:200]
         return cls(**clean)

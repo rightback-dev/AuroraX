@@ -20,13 +20,14 @@ SECTIONS = (
     ("Recent", "recent", "Recently played items (Alt+3)"),
     ("Favorites", "star", "Starred channels and tracks (Alt+4)"),
     ("Watch Later", "save", "Saved streams and playlists (Alt+5)"),
-    ("TV", "tv", "Live TV / IPTV channels (Alt+6)"),
-    ("Radio", "radio", "Internet radio directory (Alt+7)"),
-    ("YouTube", "youtube", "Search YouTube videos, music and live streams (Alt+8)"),
+    ("Downloads", "import", "Downloaded YouTube videos (Alt+6)"),
+    ("TV", "tv", "Live TV / IPTV channels (Alt+7)"),
+    ("Radio", "radio", "Internet radio directory (Alt+8)"),
+    ("YouTube", "youtube", "Search YouTube videos, music and live streams (Alt+9)"),
 )
 
 _NAV_GROUPS = (
-    ("LIBRARY", ("Playlist", "Folder", "Recent", "Favorites", "Watch Later")),
+    ("LIBRARY", ("Playlist", "Folder", "Recent", "Favorites", "Watch Later", "Downloads")),
     ("LIVE & ONLINE", ("TV", "Radio", "YouTube")),
 )
 

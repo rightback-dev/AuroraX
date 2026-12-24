@@ -8,6 +8,7 @@ import re
 import sys
 import tkinter as tk
 from pathlib import Path
+from queue import Empty, SimpleQueue
 
 import customtkinter as ctk
 from PIL import ImageTk
@@ -17,9 +18,11 @@ from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS
 from aurorax.core.models import MediaItem, PlaybackStatus, is_stream_uri
 from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
 from aurorax.services.controller import PlayerController
+from aurorax.services.downloads import download_youtube
 from aurorax.services.epg import EpgService
 from aurorax.services.logos import LogoService
 from aurorax.services.now_playing import NowPlayingService
+from aurorax.services.ytdlp import YtDlpError, is_youtube_url
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.m3u import parse_m3u_file
 from aurorax.storage.playlist_state import load_playlist, save_playlist
@@ -28,6 +31,7 @@ from aurorax.ui import dialogs, theme
 from aurorax.ui.controls import ControlBar
 from aurorax.ui.icons import load_icons
 from aurorax.ui.panels import add_selected_to_favorites, add_selected_to_playlist
+from aurorax.ui.panels.downloads_panel import DownloadsPanel
 from aurorax.ui.panels.favorites_panel import FavoritesPanel
 from aurorax.ui.panels.folder_panel import FolderPanel
 from aurorax.ui.panels.playlist_panel import PlaylistPanel
@@ -57,7 +61,7 @@ _SHORTCUTS = (
     ("F / F11", "Toggle full screen"),
     ("Esc", "Exit full screen"),
     ("Double-click", "Toggle full screen on video"),
-    ("Alt + 1…8", "Switch library section"),
+    ("Alt + 1…9", "Switch library section"),
     ("Ctrl + F", "Focus the list search box"),
     ("↑ / ↓", "Move selection in a list"),
     ("Ctrl / Shift + Click", "Select multiple items in a list"),
@@ -126,6 +130,7 @@ class App(ctk.CTk):
         self._state_key = None
         self._header_key = None
         self._copy_after: str | None = None
+        self._download_progress: "SimpleQueue[tuple[str, float]]" = SimpleQueue()
         self._focus_after: str | None = None
         self._app_focused = True
         self._pump_id: str | None = None
@@ -405,6 +410,12 @@ class App(ctk.CTk):
                 on_add_to_playlist=self._add_to_playlist, icons=icons,
             )
             self.watch_later_panel = panel
+        elif name == "Downloads":
+            panel = DownloadsPanel(
+                frame, self.controller, self.settings, self.history, self.logos,
+                on_add_to_playlist=self._add_to_playlist, icons=icons,
+            )
+            self.downloads_panel = panel
         elif name == "Radio":
             panel = RadioPanel(
                 frame, self.controller, self.tasks, self.history, self.logos,
@@ -439,6 +450,7 @@ class App(ctk.CTk):
         if callable(getattr(panel, "_reset_position", None)):
             list_view.on_reset_position = lambda items, p=panel: p._reset_position(items)
         list_view.on_save_later = self._save_for_later
+        list_view.on_download = self._download_items
 
     def _save_for_later(self, items) -> None:
         """Save stream/playlist links to Watch Later (or remove if all saved)."""
@@ -769,6 +781,13 @@ class App(ctk.CTk):
         else:
             s.audio_normalize = normalize
         s.resume_playback = bool(changes.get("resume_playback", s.resume_playback))
+        s.download_dir = str(changes.get("download_dir", s.download_dir) or "").strip()
+        s.download_quality_mode = changes.get("download_quality", s.download_quality_mode)
+        if s.download_quality_mode not in ("ask", "youtube"):
+            s.download_quality_mode = "ask"
+        downloads = self._panels.get("Downloads")
+        if downloads is not None:
+            downloads.refresh()
         hardware = bool(changes["hardware_decoding"])
         if hardware != s.hardware_decoding:
             self.controller.set_hardware_decoding(hardware)
@@ -924,6 +943,81 @@ class App(ctk.CTk):
         if not self._settings_store.save():
             dialogs.show_error(self, "Settings", "Could not write settings to disk.")
 
+    # -------------------------------------------------------------- downloads
+    def _download_items(self, items) -> None:
+        """Download selected YouTube videos (from any tab) to the download folder."""
+        videos = tuple(item for item in items if is_youtube_url(item.uri))
+        if not videos:
+            return
+        quality = self.settings.youtube_quality
+        if self.settings.download_quality_mode == "ask":
+            title = (
+                f"Download “{videos[0].title}”" if len(videos) == 1
+                else f"Download {len(videos)} videos"
+            )
+            quality = dialogs.DownloadQualityDialog(self, title).show()
+            if quality is None:
+                return
+        folder = self.settings.effective_download_dir
+        for index, item in enumerate(videos, start=1):
+            self._queue_download(item, folder, quality, index, len(videos))
+
+    def _queue_download(self, item, folder, quality: str, index: int, total: int) -> None:
+        prefix = f"Downloading {index}/{total}: " if total > 1 else "Downloading: "
+        label = prefix + item.title
+        self._download_status(label)
+
+        def work():
+            def on_progress(percent: float) -> None:
+                self._download_progress.put((label, percent))
+
+            return download_youtube(item.uri, folder, quality, on_progress=on_progress)
+
+        self.tasks.submit(
+            work,
+            lambda path: self._on_download_done(path, index, total),
+            lambda exc: self._on_download_failed(exc, item.title),
+        )
+
+    def _on_download_done(self, path, index: int, total: int) -> None:
+        prefix = f"Downloaded {index}/{total}: " if total > 1 else "Downloaded: "
+        self._download_status(prefix + Path(path).name)
+        downloads = self._panels.get("Downloads")
+        if downloads is not None:
+            downloads.refresh()
+
+    def _on_download_failed(self, exc: Exception, title: str) -> None:
+        message = (
+            str(exc) if isinstance(exc, YtDlpError)
+            else f"Could not download “{title}”: {exc}"
+        )
+        dialogs.show_error(self, "Download", message)
+        self._restore_header()
+
+    def _download_status(self, text: str) -> None:
+        self.header_subtitle.set_text(text)
+        self.header_subtitle.configure(text_color=theme.ACCENT)
+        if self._copy_after is not None:
+            try:
+                self.after_cancel(self._copy_after)
+            except tk.TclError:
+                pass
+        try:
+            self._copy_after = self.after(2500, self._restore_header)
+        except tk.TclError:
+            self._copy_after = None
+
+    def _drain_download_progress(self) -> None:
+        latest = None
+        while True:
+            try:
+                latest = self._download_progress.get_nowait()
+            except Empty:
+                break
+        if latest is not None:
+            label, percent = latest
+            self._download_status(f"{label} · {percent:.0f}%")
+
     def _add_to_playlist(self, items) -> int:
         panel = self._ensure_panel("Playlist")
         add_items = getattr(panel, "add_items", None)
@@ -1070,7 +1164,7 @@ class App(ctk.CTk):
         panel = self._ensure_panel(tab)
         if tab == "Recent" and panel is not None:
             panel.refresh()
-        elif tab in ("Favorites", "Watch Later") and panel is not None:
+        elif tab in ("Favorites", "Watch Later", "Downloads") and panel is not None:
             panel.refresh()
 
     def _select_section(self, name: str) -> None:
@@ -1295,6 +1389,7 @@ class App(ctk.CTk):
         install_x_error_guard()
         self.controller.pump()
         self._on_state_changed()
+        self._drain_download_progress()
         try:
             self._pump_id = self.after(_PUMP_MS, self._pump)
         except tk.TclError:
