@@ -7,7 +7,8 @@ from dataclasses import replace
 
 import customtkinter as ctk
 
-from aurorax.core.models import MediaItem
+from aurorax.core.metadata import track_search_query
+from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
 from aurorax.services.controller import PlayerController
 from aurorax.services.logos import LogoService
 from aurorax.services.ytdlp import (
@@ -109,13 +110,20 @@ class YouTubePanel(ctk.CTkFrame):
             tooltip_text="Search YouTube (Enter)", height=34,
         )
         self.btn_search.grid(row=0, column=1, padx=(5, 0))
+        self.btn_current_track = tool_button(
+            toolbar, self._icons, label="", icon="music",
+            command=self._search_current_track, kind="secondary",
+            tooltip_text="Search the currently playing radio / audio track",
+            width=34, height=34,
+        )
+        self.btn_current_track.grid(row=0, column=2, padx=(5, 0))
         self.btn_clear = ctk.CTkButton(
             toolbar, text="✕", width=34, height=34, corner_radius=10,
             border_spacing=0, font=theme.font(10, "bold"), fg_color=theme.SURFACE_2,
             hover_color=theme.SURFACE_3, text_color=theme.TEXT_MUTED,
             command=self._clear,
         )
-        self.btn_clear.grid(row=0, column=2, padx=(6, 0))
+        self.btn_clear.grid(row=0, column=3, padx=(6, 0))
         Tooltip(self.btn_clear, "Clear search and results")
 
         # Row 1: search mode. The segmented control gets its own full-width
@@ -625,6 +633,31 @@ class YouTubePanel(ctk.CTkFrame):
         return True
 
     # ---------------------------------------------------------------- actions
+    def _current_track_query(self) -> str:
+        """YouTube query for the radio/audio track currently playing, if any."""
+        if self._c.status is PlaybackStatus.STOPPED:
+            return ""
+        current = self._c.current
+        if current is None:
+            return ""
+        return track_search_query(
+            self._c.stream_title,
+            current.title,
+            is_audio=current.kind is MediaKind.AUDIO or self._c.audio_only,
+        )
+
+    def _search_current_track(self) -> None:
+        if self._c.current is None or self._c.status is PlaybackStatus.STOPPED:
+            self._set_status("Nothing is playing — start a radio station or audio track first.")
+            return
+        query = self._current_track_query()
+        if not query:
+            self._set_status("No song information is available for what is playing yet.")
+            return
+        self._clear_search_entry()
+        self.search_entry.insert(0, query)
+        self._search()
+
     def _search(self) -> None:
         query = self.search_entry.get().strip()
         if not query:

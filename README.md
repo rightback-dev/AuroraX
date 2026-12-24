@@ -34,7 +34,7 @@ selector. Screenshots use demo data.*
 - **Add to Playlist** and **Star** buttons on the Radio, TV and YouTube tabs
   (and in other lists), working on the whole multi-selection, plus a themed
   right-click context menu with Add to Playlist, Star, Save for Later, Copy
-  link, Download and Remove
+  link, Download, Rename (in Downloads) and Remove
 - **Mini player** (**Mini** button or `Ctrl+Shift+M`): shrink AuroraX to a
   340×230 always-on-top window centered on the screen with a compact transport
   bar, so you can keep watching while you work; exiting restores the previous
@@ -49,9 +49,12 @@ selector. Screenshots use demo data.*
   Video + audio / Video only / Audio only with the video thumbnail, follow
   progress in the header and in persistent progress rows (batches download
   one at a time in a queue, with pause/resume and cancel controls), and
-  manage saved files in the **Downloads** tab (with video thumbnails in the list)
-  (play, search, Open Folder, Remove / Clear with confirmation, Add to
-  Playlist, Star)
+  manage saved files in the **Downloads** tab (with video thumbnails in the
+  list): play, search, Open Folder, **Rename** (right-click or `F2`, keeping
+  the file extension), Remove / Clear with confirmation, Add to Playlist and
+  Star. Closing the app cancels an active download and removes interrupted
+  yt-dlp/ffmpeg temporary files on close and at the next launch, while
+  completed files stay untouched
 - **Drag & drop** media files, M3U playlists or stream URLs onto the window to
   append them to the Playlist (powered by `tkdnd`, included in the requirements)
 - A **TV** tab that loads a local M3U/M3U8 channel list (with logos and groups),
@@ -72,7 +75,10 @@ selector. Screenshots use demo data.*
   **← Playlists** back button and breadcrumb. Playlists can be saved from the
   **Save** button, reopened from **Saved playlists** across restarts, played or
   added in full, and right-clicked → **Download all**; right-click **Copy link**
-  is available on every list row
+  is available on every list row. The **music-note button** beside the search
+  box searches YouTube for the **currently playing radio/audio track**, using
+  live ICY / station metadata (falling back to the local audio title) and
+  showing a clear hint when nothing playable is on
 - **Resume playback** for local files and YouTube videos: your position is
   saved automatically and restored when you play the item again, with a
   `4:55 / 23:40` badge in the Recent tab and a right-click *Start from
@@ -113,7 +119,8 @@ selector. Screenshots use demo data.*
 | `Ctrl / Shift + Click` | Toggle / range-select multiple rows |
 | `Enter`, `Double-click` | Play selected item |
 | `Delete`, `S`, `A` | Remove, star, or add selected row(s) to Playlist |
-| Right-click | Context menu (Add, Star, Save for Later, Copy link, Download video / Download all, Remove) |
+| `F2` | Rename the selected download (extension preserved) |
+| Right-click | Context menu (Add, Star, Save for Later, Copy link, Download video / Download all, Rename, Remove) |
 | `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist or Favorites |
 | `Q` | Open the Up Next queue |
 | `Ctrl+Shift+M` | Toggle the mini player |

@@ -196,3 +196,51 @@ def test_build_download_command_with_real_executable():
     cmd = build_download_command("https://youtu.be/abc123", "/tmp/AuroraX", "720p")
     assert cmd[: len(parts)] == parts
     assert all(len(part) > 1 for part in cmd[: len(parts)])
+
+
+def test_partial_download_patterns_and_cleanup(tmp_path):
+    from aurorax.services.downloads import cleanup_partial_downloads, is_partial_download
+
+    partial_names = [
+        "Video [abc12345678].mp4.part",
+        "Video [abc12345678].mp4.ytdl",
+        "Video [abc12345678].mp4.part-Frag7",
+        "Video [abc12345678].mp4.part-Frag7.part",
+        "Video [abc12345678].temp.mp4",
+        "Video [abc12345678].orig.mp4",
+        "Video [abc12345678].temp",
+    ]
+    completed_names = [
+        "Video [abc12345678].mp4",
+        "holiday.temp.mp4",  # user-renamed completed file, not a yt-dlp temp
+        "My Video.mp4",
+        "notes.txt",
+    ]
+    for name in partial_names + completed_names:
+        (tmp_path / name).write_bytes(b"data")
+
+    assert all(is_partial_download(name) for name in partial_names)
+    assert not any(is_partial_download(name) for name in completed_names)
+
+    removed = cleanup_partial_downloads(tmp_path)
+    assert {path.name for path in removed} == set(partial_names)
+    assert {path.name for path in tmp_path.iterdir()} == set(completed_names)
+    assert cleanup_partial_downloads(tmp_path) == []
+    assert cleanup_partial_downloads(tmp_path / "missing") == []
+
+
+def test_renamed_file_path_keeps_extension_and_validates(tmp_path):
+    from aurorax.services.downloads import renamed_file_path
+
+    source = tmp_path / "Clip [abc12345678].mp4"
+    assert renamed_file_path(source, "Summer Holiday") == tmp_path / "Summer Holiday.mp4"
+    assert renamed_file_path(source, "  Summer Holiday  ") == tmp_path / "Summer Holiday.mp4"
+    assert renamed_file_path(source, "Summer Holiday.mp4") == tmp_path / "Summer Holiday.mp4"
+    assert renamed_file_path(source, "Summer Holiday.MP4") == tmp_path / "Summer Holiday.mp4"
+    assert renamed_file_path(source, "Summer Holiday.m4a") == tmp_path / "Summer Holiday.mp4"
+    assert renamed_file_path(source, "Clip.v2") == tmp_path / "Clip.v2.mp4"
+    assert renamed_file_path(tmp_path / "notes", "Holiday.mp4") == tmp_path / "Holiday.mp4"
+
+    for bad in ("", "   ", ".", "..", "a/b", "a\\b", "bad\x01name"):
+        with pytest.raises(ValueError):
+            renamed_file_path(source, bad)

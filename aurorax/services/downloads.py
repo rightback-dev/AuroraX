@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
+from aurorax.config import MEDIA_EXTS
 from aurorax.services.ytdlp import YtDlpError, normalize_youtube_quality, ytdlp_executable
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,12 @@ _THUMB_TIMEOUT_S = 4
 _PROGRESS_STEP = 2.0
 _FILENAME_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]")
 _THUMB_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+_PARTIAL_ENDINGS = (".part", ".ytdl")
+_PARTIAL_FRAGMENT_RE = re.compile(r"\.part-frag\d+(?:\.part)?$", re.IGNORECASE)
+# ffmpeg post-processing writes ``Title [id].temp.mp4`` / ``.orig.mp4`` next
+# to the final file. Requiring yt-dlp's ``[id]`` marker keeps a user-renamed
+# completed file such as ``holiday.temp.mp4`` from being mistaken for a remnant.
+_PARTIAL_TEMP_RE = re.compile(r"\.(?:temp|orig)(?:\.[a-z0-9]+)?$", re.IGNORECASE)
 
 
 class DownloadCancelled(YtDlpError):
@@ -207,6 +214,71 @@ def video_id_from_filename(filename: str) -> str:
 def thumbnail_url_for_filename(filename: str) -> str | None:
     """Thumbnail URL for a downloaded file named by our yt-dlp template."""
     return thumbnail_url_for_video_id(video_id_from_filename(filename))
+
+
+def is_partial_download(name: str | Path) -> bool:
+    """True for temporary files yt-dlp/ffmpeg leave while downloading.
+
+    Normal yt-dlp downloads use ``.part`` and fragment state uses ``.ytdl``;
+    ffmpeg post-processing writes ``name.temp.ext`` / ``name.orig.ext`` files
+    that are renamed into place only on success.
+    """
+    text = Path(str(name)).name.lower()
+    if text.endswith(_PARTIAL_ENDINGS):
+        return True
+    if _PARTIAL_FRAGMENT_RE.search(text):
+        return True
+    return bool(_FILENAME_ID_RE.search(text) and _PARTIAL_TEMP_RE.search(text))
+
+
+def cleanup_partial_downloads(folder: str | Path) -> list[Path]:
+    """Delete leftover download temp files in ``folder``.
+
+    Only interrupted-download artefacts (``.part``, ``.ytdl``, fragment files
+    and ffmpeg ``.temp`` artefacts) are removed; completed media and unrelated
+    files are left untouched. Returns the removed paths.
+    """
+    target_dir = Path(folder).expanduser()
+    removed: list[Path] = []
+    try:
+        if not target_dir.is_dir():
+            return removed
+        candidates = list(target_dir.iterdir())
+    except OSError as exc:
+        log.debug("could not scan downloads folder %s: %s", target_dir, exc)
+        return removed
+    for path in candidates:
+        try:
+            if not path.is_file() or not is_partial_download(path.name):
+                continue
+            path.unlink()
+            removed.append(path)
+        except OSError as exc:
+            log.debug("could not remove interrupted download file %s: %s", path, exc)
+    if removed:
+        log.info("Removed %d interrupted download file(s) from %s", len(removed), target_dir)
+    return removed
+
+
+def renamed_file_path(path: str | Path, new_name: str) -> Path:
+    """Return the destination path for renaming a downloaded file.
+
+    The original extension is always kept (whether the user typed it again or
+    not). Raises ``ValueError`` with a short user-facing message for invalid
+    names.
+    """
+    source = Path(path)
+    suffix = source.suffix
+    raw = str(new_name or "").strip()
+    if suffix and raw.lower().endswith(suffix.lower()):
+        raw = raw[: -len(suffix)].rstrip()
+    elif suffix and Path(raw).suffix.lower() in MEDIA_EXTS:
+        raw = raw[: -len(Path(raw).suffix)].rstrip()
+    if not raw or raw in (".", ".."):
+        raise ValueError("Enter a new file name.")
+    if any(ch in raw for ch in "/\\\x00") or any(ord(ch) < 32 for ch in raw):
+        raise ValueError("A file name cannot contain slashes or control characters.")
+    return source.with_name(f"{raw}{suffix}")
 
 
 def fetch_thumbnail(uri: str) -> bytes | None:

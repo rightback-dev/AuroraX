@@ -8,7 +8,8 @@ aurorax/
     models.py            MediaItem, MediaKind, RepeatMode, PlaybackStatus
     play_queue.py         PlayQueue: order/shuffle/repeat + move_item(), unit-tested directly
     formatting.py          format_time(), natural_key() for "track2" < "track10"
-    metadata.py            ICY/stream title + embedded ID3 songInfo extraction (pure)
+    metadata.py            ICY/stream title + embedded ID3 songInfo extraction,
+                           track_search_query() for current-track lookup (pure)
     epg.py                 XMLTV scanner, canonical channel matching, current/next programme (pure)
   engine/
     base.py               MediaEngine protocol + EngineEvent (LOADED/ENDED/ERROR)
@@ -18,7 +19,8 @@ aurorax/
     m3u.py                   M3U/M3U8 parser + writer (keeps tvg-id/logo/group + guide_url)
     settings.py              JSON settings, validated field-by-field
     history.py               SQLite: recently played + favourites + saved playlists
-                             + playback_positions (schema v4)
+                             + playback_positions (schema v4); rename_local_item()
+                             moves records with a renamed download
     playlist_state.py        JSON snapshot of the working playlist + resume point
   services/
     controller.py         PlayerController: the only class that drives engine+queue
@@ -31,7 +33,8 @@ aurorax/
     ytdlp.py               YouTube video/music/playlist search, expansion, quality formats, stream resolve
     epg.py                 downloads/caches XMLTV guides under data/epg, remaps stale URLs
     now_playing.py         station providers (RTL 102.5, Radio Italia, Radio Bruno) + EPG
-    downloads.py           streaming yt-dlp downloads to a local folder
+    downloads.py           streaming yt-dlp downloads to a local folder,
+                           interrupted-download cleanup + safe rename helpers
   ui/                    tkinter/CustomTkinter. Thin: reads controller state, calls
                           controller commands. No playback logic lives here.
     main_window.py        header, three-column workspace, compact transport bar
@@ -143,6 +146,12 @@ guide id or no matching programme simply keep showing their channel name.
 History schema v3 stores `guide_url` on recent/favourite rows so replays keep
 EPG metadata.
 
+The YouTube tab's music-note button uses the pure `core.metadata.track_search_query()`
+helper: for radio/audio playback (`MediaItem.kind` audio or the controller's
+`audio_only` flag) it prefers `PlayerController.stream_title` from the sources
+above and falls back to the local audio item title. Video/TV items return no
+query, so a channel/programme name is never mistaken for a song.
+
 ## Theming
 
 `ui/theme.py` owns both palettes (`DARK_PALETTE`, `LIGHT_PALETTE`) and exposes
@@ -209,7 +218,11 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   the running subprocess (`SIGSTOP`/`SIGCONT`/`SIGKILL` on its own POSIX process
   group, `NtSuspendProcess`/`taskkill` on Windows); cancelling raises
   `DownloadCancelled` (logged quietly by `TaskRunner`) and removes partial
-  files. The right-click
+  files. `cleanup_partial_downloads()` removes only yt-dlp/ffmpeg temporary
+  leftovers (`.part`, `.ytdl`, `.part-Frag*`, and `.temp`/`.orig` next to a
+  yt-dlp `[id]` marker so user-renamed files like `holiday.temp.mp4` survive);
+  `App` calls it at startup and after cancelling active/queued downloads in
+  `_on_close()`. The right-click
   `PopupMenu` offers *Download video* for YouTube URLs in any list;
   `Settings.download_dir` defaults to `~/Downloads/AuroraX` and
   `Settings.download_quality_mode` defaults to `"ask"` (`DownloadOptionsDialog`
@@ -224,9 +237,13 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   and attaches it as the item's `logo`, so the shared `LogoService` caches and
   renders the YouTube thumbnail in the list; non-matching local files keep the
   letter placeholder.
-  `DownloadsPanel` scans the folder with `MEDIA_EXTS` and confirms deletions on
-  the Tk thread. `MediaListView` shows a hover tooltip with the full title and
-  group for truncated rows.
+  `DownloadsPanel` scans the folder with `MEDIA_EXTS`, skips temporary
+  download artefacts, and confirms deletions on the Tk thread. It wires
+  `on_rename` from `App._wire_list_view()`: `MediaListView` exposes a
+  single-selection **Rename** context entry and `F2`, `downloads.renamed_file_path()`
+  validates names while preserving the extension, and `HistoryStore.rename_local_item()`
+  moves the file's Recent/Favorite/resume records. `MediaListView` shows a hover
+  tooltip with the full title and group for truncated rows.
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`

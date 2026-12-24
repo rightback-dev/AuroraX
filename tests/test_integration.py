@@ -643,6 +643,286 @@ def test_playlist_restores_on_restart_and_favorites_m3u_roundtrip(tmp_path, monk
         gc.unfreeze()
 
 
+def test_youtube_searches_currently_playing_track(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        youtube = app._ensure_panel("YouTube")
+        calls = []
+        monkeypatch.setattr(
+            youtube, "_search", lambda: calls.append(youtube.search_entry.get())
+        )
+
+        # Radio stream with live ICY metadata: the music button fills the
+        # query with the current song and starts the search.
+        radio = MediaItem.from_uri(
+            "https://radio.example/live", "Radio One", kind=MediaKind.AUDIO,
+        )
+        app.controller.queue.load([radio])
+        app.controller._status = PlaybackStatus.PLAYING
+        app.controller._audio_only = True
+        app.controller._stream_title = "Annalisa - Ragazza"
+        youtube.btn_current_track.invoke()
+        assert youtube.search_entry.get() == "Annalisa - Ragazza"
+        assert calls == ["Annalisa - Ragazza"]
+
+        # A local audio file falls back to its title when no live tag exists.
+        app.controller._stream_title = ""
+        local = MediaItem.from_uri(
+            "/music/Local Song.flac", "Local Song", kind=MediaKind.AUDIO,
+        )
+        app.controller.queue.load([local])
+        app.controller._audio_only = True
+        youtube._search_current_track()
+        assert youtube.search_entry.get() == "Local Song"
+        assert calls[-1] == "Local Song"
+
+        # Video / TV playback is not a song and gives a clear status instead.
+        video = MediaItem.from_uri(
+            "https://tv.example/live", "TV One", kind=MediaKind.VIDEO,
+        )
+        app.controller.queue.load([video])
+        app.controller._audio_only = False
+        app.controller._stream_title = "Some Programme"
+        calls.clear()
+        youtube._search_current_track()
+        assert calls == []
+        assert youtube.search_entry.get() == "Local Song"
+        assert "No song information" in youtube.status_label.cget("text")
+
+        app.controller._status = PlaybackStatus.STOPPED
+        youtube._search_current_track()
+        assert calls == []
+        assert "Nothing is playing" in youtube.status_label.cget("text")
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_downloads_rename_from_context_menu_and_f2(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from types import SimpleNamespace
+
+    import customtkinter as ctk
+
+    from aurorax.core.models import MediaItem
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+    from aurorax.ui.popup_menu import PopupMenu
+
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    old = folder / "Clip [abc12345678].mp4"
+    old.write_bytes(b"video")
+    monkeypatch.setattr(
+        "aurorax.storage.settings.Settings.effective_download_dir",
+        property(lambda _self: folder),
+    )
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        old_item = MediaItem.from_path(old)
+        app.history.record_play(old_item, now=1.0)
+        app.history.set_favorite(old_item, True)
+        app.history.update_position(old_item.uri, 30.0, 120.0)
+
+        downloads = app._ensure_panel("Downloads")
+        downloads.refresh()
+        assert [item.title for item in downloads.list_view.items] == [
+            "Clip [abc12345678]",
+        ]
+        downloads.list_view.reveal_index(0)
+
+        captured = []
+        monkeypatch.setattr(
+            PopupMenu, "show_at", lambda menu, _x, _y: captured.append(menu)
+        )
+        downloads.list_view._on_right_click(
+            SimpleNamespace(x=120, y=22, x_root=20, y_root=20)
+        )
+
+        def buttons_in(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ctk.CTkButton):
+                    yield child
+                yield from buttons_in(child)
+
+        rename_button = next(
+            b for b in buttons_in(captured[-1]) if b.cget("text") == "Rename"
+        )
+        seen = {}
+
+        def fake_show(dialog):
+            seen["initial"] = dialog.entry.get()
+            return "Summer Holiday"
+
+        monkeypatch.setattr(dialogs.TextEntryDialog, "show", fake_show)
+        rename_button.invoke()
+        app.update_idletasks()
+        app.update()
+
+        assert seen["initial"] == "Clip [abc12345678]"
+        renamed_path = folder / "Summer Holiday.mp4"
+        assert renamed_path.is_file()
+        assert not old.exists()
+        assert [item.title for item in downloads.list_view.items] == ["Summer Holiday"]
+        assert [item.uri for item in downloads.list_view.selected_items()] == [
+            str(renamed_path),
+        ]
+        assert app.history.favorite_uris() == {str(renamed_path)}
+        assert [item.title for item in app.history.recent(only_existing=False)] == [
+            "Summer Holiday",
+        ]
+        assert app.history.resume_info(str(renamed_path)) == (30.0, 120.0)
+        assert app.history.position_for(str(old)) == 0.0
+
+        # F2 repeats the action; a conflicting filename is rejected with a
+        # themed error dialog and leaves both files untouched.
+        taken = folder / "Taken.mp4"
+        taken.write_bytes(b"other")
+        errors = []
+        monkeypatch.setattr(
+            dialogs, "show_error", lambda *args, **_kw: errors.append(args)
+        )
+        monkeypatch.setattr(dialogs.TextEntryDialog, "show", lambda _self: "Taken")
+        assert downloads.list_view._on_rename_key() == "break"
+        assert errors and "already exists" in errors[-1][2]
+        assert renamed_path.is_file() and taken.is_file()
+        assert [item.uri for item in downloads.list_view.selected_items()] == [
+            str(renamed_path),
+        ]
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_close_cancels_downloads_and_startup_cleans_partials(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import threading
+    import time
+    from pathlib import Path
+
+    from aurorax.core.models import MediaItem
+    from aurorax.services.downloads import DownloadCancelled
+    from aurorax.ui.main_window import App
+
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    completed = folder / "Done.mp4"
+    completed.write_bytes(b"complete")
+    renamed_like_temp = folder / "holiday.temp.mp4"
+    renamed_like_temp.write_bytes(b"complete")
+    stale_partial = folder / "Stale.mp4.part"
+    stale_partial.write_bytes(b"partial")
+    stale_fragment = folder / "Old [abc12345678].mp4.part-Frag2"
+    stale_fragment.write_bytes(b"partial")
+    monkeypatch.setattr(
+        "aurorax.storage.settings.Settings.effective_download_dir",
+        property(lambda _self: folder),
+    )
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+
+    started = threading.Event()
+    finished = threading.Event()
+    controls = []
+    try:
+        app.update_idletasks()
+        # Startup cleanup removed leftovers from an earlier interrupted run,
+        # without touching completed media or renamed files.
+        assert not stale_partial.exists()
+        assert not stale_fragment.exists()
+        assert completed.is_file() and renamed_like_temp.is_file()
+
+        def fake_download(
+            url, target, quality, *, kind="video", on_progress=None, control=None,
+        ):
+            controls.append(control)
+            active_partial = Path(target) / "Active.mp4.part"
+            active_partial.write_bytes(b"partial")
+            started.set()
+            try:
+                while not (control is not None and control.cancelled):
+                    time.sleep(0.005)
+                raise DownloadCancelled("Download cancelled.")
+            finally:
+                finished.set()
+
+        monkeypatch.setattr("aurorax.ui.main_window.fetch_thumbnail", lambda _u: None)
+        monkeypatch.setattr("aurorax.ui.main_window.download_youtube", fake_download)
+        app._queue_download(
+            MediaItem.from_uri("https://youtu.be/active12345", "Active"),
+            folder, "720p", "video", 1, 2,
+        )
+        app._queue_download(
+            MediaItem.from_uri("https://youtu.be/queued12345", "Queued"),
+            folder, "720p", "video", 2, 2,
+        )
+        for _ in range(100):
+            if started.is_set():
+                break
+            time.sleep(0.01)
+            app.tasks._poll()
+        assert started.is_set()
+        assert app._download_active is not None
+        assert len(app._download_queue) == 1
+        assert (folder / "Active.mp4.part").is_file()
+        control = controls[0]
+
+        app._on_close()
+
+        assert control.cancelled is True
+        assert not app._download_jobs
+        assert not app._download_queue
+        assert app._download_active is None
+        assert not (folder / "Active.mp4.part").exists()
+        assert completed.is_file() and renamed_like_temp.is_file()
+        assert finished.wait(3.0)
+    finally:
+        for control in controls:
+            if control is not None:
+                control.cancel()
+        if not getattr(app, "_closing", False):
+            app._on_close()
+        gc.unfreeze()
+
+
 def test_download_from_context_menu_and_downloads_panel(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

@@ -97,3 +97,17 @@ def test_extract_embedded_rtl_song_info_from_id3_and_ts():
     assert extract_embedded_title(make_id3_text(show_only)) == "The Flight"
     assert extract_embedded_title(b"not an id3 stream") == ""
     assert extract_embedded_title(make_id3_text("plain text")) == ""
+
+
+def test_track_search_query_only_for_radio_and_audio():
+    from aurorax.core.metadata import track_search_query
+
+    assert track_search_query(
+        "Annalisa - Ragazza", "Radio One", is_audio=True,
+    ) == "Annalisa - Ragazza"
+    assert track_search_query("", "Local Song", is_audio=True) == "Local Song"
+    assert track_search_query("   ", "Local Song", is_audio=True) == "Local Song"
+    assert track_search_query("unknown", "Local Song", is_audio=True) == "Local Song"
+    # Video / TV titles (and their programme metadata) are not songs.
+    assert track_search_query("Anything - Song", "TV Channel", is_audio=False) == ""
+    assert track_search_query("", "Video Title", is_audio=False) == ""

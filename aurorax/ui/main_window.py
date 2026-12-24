@@ -23,6 +23,7 @@ from aurorax.services.controller import PlayerController
 from aurorax.services.downloads import (
     DownloadCancelled,
     DownloadControl,
+    cleanup_partial_downloads,
     download_youtube,
     fetch_thumbnail,
 )
@@ -83,6 +84,7 @@ _SHORTCUTS = (
     ("Ctrl + Shift + ↑ / ↓", "Move selected playlist rows as a block"),
     ("Drag rows", "Reorder the playlist"),
     ("Delete", "Remove selected item(s)"),
+    ("F2", "Rename the selected download"),
     ("S / A", "Star / add selected item(s) to Playlist"),
     ("Right-click", "Context menu for selected row(s)"),
     ("Q", "Open the Up Next queue"),
@@ -99,6 +101,7 @@ class App(ctk.CTk):
         config.ensure_app_dirs()
         settings_store = SettingsStore(config.config_dir() / "settings.json")
         settings = settings_store.load()
+        cleanup_partial_downloads(settings.effective_download_dir)
         theme.apply_theme(settings.theme_mode)
 
         super().__init__()
@@ -474,6 +477,8 @@ class App(ctk.CTk):
         list_view.on_save_later = self._save_for_later
         list_view.on_download = self._download_items
         list_view.on_download_playlists = self._download_playlists
+        if callable(getattr(panel, "_rename_selected", None)):
+            list_view.on_rename = lambda items, p=panel: p._rename_selected(items)
 
     def _save_for_later(self, items) -> None:
         """Save stream/playlist links to Watch Later (or remove if all saved)."""
@@ -1688,6 +1693,18 @@ class App(ctk.CTk):
         """
         log.error("Unhandled exception in Tkinter callback", exc_info=(exc, val, tb))
 
+    def _cancel_downloads_for_close(self) -> None:
+        """Stop active/queued downloads so closing never leaves them running."""
+        for job in self._download_jobs.values():
+            control = job.get("control")
+            if control is not None:
+                control.cancel()
+        self._download_jobs.clear()
+        self._download_thumbs.clear()
+        self._download_queue.clear()
+        self._download_active = None
+        cleanup_partial_downloads(self.settings.effective_download_dir)
+
     # ------------------------------------------------------------------ close
     def _on_close(self) -> None:
         if self._closing:
@@ -1696,6 +1713,7 @@ class App(ctk.CTk):
             if not dialogs.ask_yes_no(self, config.APP_NAME, "Something is playing. Quit anyway?"):
                 return
         self._closing = True
+        self._cancel_downloads_for_close()
         # In full screen the window is the display size; remember the normal
         # window's geometry instead so the next launch isn't full-screen sized.
         # Likewise don't persist a maximized window's size, or every launch

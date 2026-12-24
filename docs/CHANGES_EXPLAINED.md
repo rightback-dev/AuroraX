@@ -1008,3 +1008,75 @@ This protects the TV filter bar as well as the list/YouTube search clears and
 Settings URL/folder entries that had the same latent pattern. Regression tests
 assert the placeholders are still visible right after building the TV panel and
 after resetting its filters.
+
+
+## 11. Current-track search, renaming downloads and interrupted-download cleanup
+
+### 11.1 Search what is playing on the YouTube tab
+
+The YouTube tab now has a small **music-note button** between **Search** and
+the clear `✕` button. Clicking it builds a search from the radio or audio
+track that is currently playing and runs a normal YouTube search with it.
+
+Where does the song name come from?
+
+- For live streams, `PlayerController.stream_title` already combines mpv's
+  ICY metadata (the `Artist - Song` / `Song - Artist` tag many stations send),
+  station song providers and programme metadata.
+- For local audio files, the file's title is used instead because there is no
+  live stream tag.
+- Video/TV items and programme names are **not** treated as songs. If you are
+  watching TV, the button shows "No song information is available…" instead of
+  searching for the channel or programme name.
+- If nothing is playing (or playback is stopped), it says so and leaves the
+  current search box and results alone.
+
+The query-building rule lives in the pure `core.metadata.track_search_query()`
+helper, so it can be unit-tested without opening the app. The panel switches
+back from a drilled-in playlist to normal results through the existing
+`_search()` flow and respects the current Videos / Music / Playlists mode.
+
+### 11.2 Rename files in the Downloads tab
+
+Right-click a single file in **Downloads** and choose **Rename** (or select it
+and press `F2`). A themed one-field dialog opens with the current file name
+selected, and the file's extension is always kept.
+
+- Type a new base name (for example `Summer Holiday`) — even if you type
+  `Summer Holiday.mp4`, AuroraX stores `Summer Holiday.mp4` instead of
+  doubling the extension.
+- Empty names, `.` / `..`, slashes, control characters and an existing
+  destination file are rejected with a clear themed dialog; a name that differs
+  only by letter case is allowed.
+- After a successful rename the Downloads list refreshes and selects the
+  renamed row again.
+- The file's records in SQLite move with it: Recently Played, Favorites and its
+  saved resume position are updated so badges and stars do not disappear.
+- Other tabs do not expose Rename yet; the action appears only where a panel
+  provides a rename handler (currently Downloads).
+
+### 11.3 Clean up downloads interrupted by closing the app
+
+Closing AuroraX while a download is running now:
+
+1. Cancels the active download control (killing the yt-dlp/ffmpeg process
+   group, exactly like the Cancel button) so it cannot keep writing in the
+   background.
+2. Drops any queued downloads that have not started yet.
+3. Removes yt-dlp/ffmpeg temporary leftovers from the downloads folder.
+
+The same cleanup runs once at startup, so even if the app was killed
+forcefully (task manager, crash, shutdown) leftovers from the previous run are
+removed before the Downloads tab scans the folder.
+
+What is deleted, and what is safe?
+
+- Deleted: `.part` files, `.ytdl` fragment state files, `.part-Frag…` fragment
+  files, and ffmpeg post-processing files named like
+  `Title [video_id].temp.mp4` / `Title [video_id].orig.mp4`.
+- Kept: every completed `.mp4` / `.m4a` / media file and unrelated files.
+- The `.temp`/`.orig` rule only applies when the yt-dlp `[video_id]` marker is
+  present, so a completed download you renamed to something like
+  `holiday.temp.mp4` is not mistaken for a leftover temporary file.
+- The Downloads list also skips temporary artefacts while a download is active,
+  so only finished files appear as playable rows.

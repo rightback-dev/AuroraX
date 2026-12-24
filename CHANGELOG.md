@@ -7,6 +7,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Search the currently playing track** from the YouTube tab: a music-note
+  button beside the search box fills in the current radio/audio song and runs
+  the search. It prefers live ICY/station metadata and falls back to the local
+  audio file title, with clear status hints when nothing is playing, the track
+  has no metadata yet, or the playing item is a video/TV programme.
+- **Rename** action for files in the **Downloads** tab (right-click → *Rename*
+  or `F2`): the extension is always preserved, invalid names and existing
+  destinations are rejected with themed dialogs, the list refreshes and
+  reselects the file, and its Recent/Favorite/resume records move with it.
 - YouTube **Playlists** search mode (replaces the old Live mode; legacy `live`
   settings migrate to `playlists`). Playlist results show a thumbnail, title,
   channel and video count; activating one drills into its videos in the same
@@ -102,6 +111,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
 
 ### Fixed
+- **Interrupted downloads** no longer leave partial files behind after the app
+  closes: active downloads are cancelled and queued ones cleared on exit, and
+  leftover yt-dlp/ffmpeg temporary files (`.part`, `.ytdl`, fragment files,
+  `.temp`/`.orig` for downloaded files) are removed on close and again at
+  startup. Completed media is never deleted, including user-renamed files such
+  as `holiday.temp.mp4`; the Downloads list also hides temporary files while a
+  download is active.
 - TV tab placeholder text in the query and Country fields no longer disappears
   on first open until the fields are focused and blurred. Empty-entry clears
   (`RemoteFilterBar.reset`, list/YouTube search clears and dialog fields) now

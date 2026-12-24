@@ -230,6 +230,29 @@ class HistoryStore:
         with self._conn:
             self._conn.execute("DELETE FROM favorites")
 
+    def rename_local_item(self, old_uri: str, new_item: MediaItem) -> None:
+        """Move history/favourite/resume records to a renamed local file."""
+        if not old_uri or old_uri == new_item.uri:
+            return
+        new_uri = new_item.uri
+        old_key = resume_key(old_uri)
+        new_key = resume_key(new_uri)
+        with self._conn:
+            for table in ("recent", "favorites"):
+                self._conn.execute(f"DELETE FROM {table} WHERE uri = ?", (new_uri,))
+                self._conn.execute(
+                    f"UPDATE {table} SET uri = ?, title = ? WHERE uri = ?",
+                    (new_uri, new_item.title, old_uri),
+                )
+            if old_key != new_key:
+                self._conn.execute(
+                    "DELETE FROM playback_positions WHERE resume_key = ?", (new_key,),
+                )
+                self._conn.execute(
+                    "UPDATE playback_positions SET resume_key = ? WHERE resume_key = ?",
+                    (new_key, old_key),
+                )
+
     # ---------------------------------------------------------- saved playlists
     def set_playlist_saved(self, item: MediaItem, on: bool = True) -> None:
         """Save/remove a playlist (stored by its URL) for Watch Later."""

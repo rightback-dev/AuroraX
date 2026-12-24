@@ -14,7 +14,11 @@ import customtkinter as ctk
 from aurorax.config import MEDIA_EXTS
 from aurorax.core.models import MediaItem
 from aurorax.services.controller import PlayerController
-from aurorax.services.downloads import thumbnail_url_for_filename
+from aurorax.services.downloads import (
+    is_partial_download,
+    renamed_file_path,
+    thumbnail_url_for_filename,
+)
 from aurorax.services.logos import LogoService
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.settings import Settings
@@ -187,6 +191,7 @@ class DownloadsPanel(ctk.CTkFrame):
             paths = [
                 path for path in folder.iterdir()
                 if path.is_file() and path.suffix.lower() in MEDIA_EXTS
+                and not is_partial_download(path.name)
             ]
         except OSError:
             log.debug("could not scan downloads folder %s", folder, exc_info=True)
@@ -207,6 +212,67 @@ class DownloadsPanel(ctk.CTkFrame):
 
     def _star_selected(self) -> None:
         add_selected_to_favorites(self)
+
+    def _rename_selected(self, items=None) -> None:
+        """Rename one downloaded file in place, keeping its extension."""
+        selected = tuple(items) if items is not None else self.list_view.selected_items()
+        if len(selected) != 1:
+            dialogs.show_info(self, "Rename Download", "Select a single file to rename.")
+            return
+        source = Path(selected[0].uri)
+        if not source.is_file():
+            dialogs.show_error(
+                self, "Rename Download",
+                f"The file no longer exists:\n{source.name}",
+            )
+            self.refresh()
+            return
+        suffix = source.suffix
+        prompt = (
+            f"New name for “{source.name}” (the {suffix} extension is kept):"
+            if suffix else f"New name for “{source.name}”:"
+        )
+        new_name = dialogs.TextEntryDialog(
+            self, "Rename Download", prompt, initial=source.stem,
+        ).show()
+        if new_name is None:
+            return
+        try:
+            target = renamed_file_path(source, new_name)
+        except ValueError as exc:
+            dialogs.show_error(self, "Rename Download", str(exc))
+            return
+        if target == source:
+            return
+        same_file_case_only = (
+            source.parent == target.parent
+            and source.name.casefold() == target.name.casefold()
+        )
+        if target.exists() and not same_file_case_only:
+            dialogs.show_error(
+                self, "Rename Download",
+                f"“{target.name}” already exists in this folder.",
+            )
+            return
+        try:
+            source.rename(target)
+        except OSError as exc:
+            dialogs.show_error(
+                self, "Rename Download",
+                f"Could not rename “{source.name}”:\n{exc}",
+            )
+            return
+        old_uri = selected[0].uri
+        renamed = MediaItem.from_path(target)
+        try:
+            self._history.rename_local_item(old_uri, renamed)
+        except Exception:  # noqa: BLE001 - a DB error must not undo a rename
+            log.exception("could not update history after renaming %s", source.name)
+        self.refresh()
+        for index, item in enumerate(self.list_view.items):
+            if item.uri == renamed.uri:
+                self.list_view.reveal_index(index)
+                break
 
     def _remove_selected(self) -> None:
         items = self.list_view.selected_items()

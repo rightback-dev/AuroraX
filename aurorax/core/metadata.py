@@ -70,6 +70,27 @@ def clean_stream_title(value: Any) -> str:
     return text[:_MAX_TITLE_LEN].rstrip()
 
 
+def track_search_query(
+    stream_title: str = "",
+    item_title: str = "",
+    *,
+    is_audio: bool = False,
+) -> str:
+    """Build a YouTube search query for the currently playing track.
+
+    Only radio/audio playback qualifies so a TV programme or video title is
+    never mistaken for a song. Live stream metadata (ICY ``Artist - Song`` /
+    ``Song - Artist``, station song providers or programme metadata) wins when
+    present; local audio files fall back to their item title.
+    """
+    if not is_audio:
+        return ""
+    live = clean_stream_title(stream_title)
+    if live:
+        return live
+    return clean_stream_title(item_title)
+
+
 def extract_stream_title(metadata: Any) -> str:
     """Return the best current programme/song title from mpv's metadata dict."""
     if not isinstance(metadata, dict):

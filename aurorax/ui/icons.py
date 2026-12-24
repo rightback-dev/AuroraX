@@ -252,6 +252,17 @@ def _search_icon(px: int = 256) -> Image.Image:
     return img
 
 
+def _music_icon(px: int = 256) -> Image.Image:
+    img = _blank(px)
+    d = ImageDraw.Draw(img)
+    d.ellipse([48, 162, 126, 228], fill=_BLACK)
+    d.ellipse([156, 142, 234, 208], fill=_BLACK)
+    d.line([(116, 192), (116, 54), (224, 34)], fill=_BLACK, width=18, joint="curve")
+    d.line([(224, 34), (224, 172)], fill=_BLACK, width=18)
+    d.line([(116, 86), (224, 66)], fill=_BLACK, width=18)
+    return img
+
+
 def _copy_icon(px: int = 256) -> Image.Image:
     img = _blank(px)
     d = ImageDraw.Draw(img)
@@ -323,6 +334,7 @@ _GLYPHS = {
     "trash": _trash_icon,
     "refresh": _refresh_icon,
     "search": _search_icon,
+    "music": _music_icon,
 }
 
 
@@ -427,7 +439,7 @@ def load_icons(size: tuple[int, int] = (24, 24)) -> dict[str, ctk.CTkImage]:
     icons["settings"] = _make(_settings_icon(), size)
     icons["link"] = _make(_copy_icon(), size)
     for name in ("playlist", "tv", "youtube", "recent", "radio", "star", "add", "up", "down",
-                 "back", "import", "save", "remove", "trash", "refresh", "search"):
+                 "back", "import", "save", "remove", "trash", "refresh", "search", "music"):
         icons[name] = _make(_glyph(name), size)
     return icons
 

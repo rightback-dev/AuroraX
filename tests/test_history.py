@@ -260,3 +260,27 @@ def test_in_memory_database(tmp_path):
     finally:
         store.close()
         store.close()  # closing twice stays harmless
+
+
+def test_rename_local_item_moves_recent_favorite_and_resume_point(tmp_path):
+    old_path = tmp_path / "old.mp3"
+    new_path = tmp_path / "new.mp3"
+    old_item = MediaItem.from_path(old_path)
+    new_item = MediaItem.from_path(new_path)
+    store = HistoryStore(tmp_path / "history.db")
+    try:
+        store.record_play(old_item, now=10.0)
+        store.set_favorite(old_item, True)
+        store.update_position(old_item.uri, 42.0, 120.0)
+
+        store.rename_local_item(old_item.uri, new_item)
+
+        assert [item.uri for item in store.recent(only_existing=False)] == [new_item.uri]
+        assert [item.title for item in store.recent(only_existing=False)] == ["new"]
+        assert store.favorite_uris() == {new_item.uri}
+        assert store.is_favorite(new_item.uri)
+        assert not store.is_favorite(old_item.uri)
+        assert store.resume_info(new_item.uri) == (42.0, 120.0)
+        assert store.position_for(old_item.uri) == 0.0
+    finally:
+        store.close()

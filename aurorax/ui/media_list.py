@@ -74,6 +74,7 @@ class MediaListView(ctk.CTkFrame):
         self.on_reset_position: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_download: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_download_playlists: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_rename: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_selection_changed: Callable[[], None] | None = None
         self._group_min_x = int(group_min_x)
         self._group_fraction = float(group_fraction)
@@ -161,6 +162,7 @@ class MediaListView(ctk.CTkFrame):
         self.canvas.bind("<Down>", lambda e: self._move_selection(1, extend=bool(int(e.state) & 0x0001)))
         self.canvas.bind("<Control-a>", self._select_all)
         self.canvas.bind("<Delete>", self._on_delete_key)
+        self.canvas.bind("<F2>", self._on_rename_key)
         self.canvas.bind("<s>", self._on_star_key)
         self.canvas.bind("<S>", self._on_star_key)
         self.canvas.bind("<a>", self._on_add_key)
@@ -819,6 +821,13 @@ class MediaListView(ctk.CTkFrame):
             self.on_delete(items)
         return "break"
 
+    def _on_rename_key(self, _event=None):
+        items = self.selected_items()
+        if len(items) == 1 and callable(self.on_rename):
+            self.on_rename(items)
+            return "break"
+        return None
+
     def _on_star_key(self, _event=None):
         items = self.selected_items()
         if items and callable(self.on_add_to_favorites):
@@ -880,6 +889,8 @@ class MediaListView(ctk.CTkFrame):
                 "Download video" if len(yt_items) == 1 else f"Download {len(yt_items)} videos",
                 lambda selected=yt_items: self.on_download(selected),
             ))
+        if len(items) == 1 and callable(self.on_rename):
+            entries.append(("Rename", lambda selected=items: self.on_rename(selected)))
         if callable(self.on_delete):
             entries.append((None, lambda: None))
             entries.append((
