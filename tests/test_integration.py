@@ -333,6 +333,88 @@ def test_add_from_catalogue_tabs_and_reorder_playlist(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
+def test_playlist_download_all_button_downloads_youtube_items(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        app.update()
+        playlist = app.playlist_panel
+        button = playlist.btn_download_all
+        assert button.cget("text") == "Download all"
+        assert button.winfo_ismapped()
+        assert (
+            button.winfo_rootx() + button.winfo_width()
+            <= playlist.winfo_rootx() + playlist.winfo_width()
+        )
+
+        downloaded_videos = []
+        downloaded_playlists = []
+        monkeypatch.setattr(
+            app, "_download_items",
+            lambda items: downloaded_videos.append(tuple(items)),
+        )
+        monkeypatch.setattr(
+            app, "_download_playlists",
+            lambda items: downloaded_playlists.append(tuple(items)),
+        )
+
+        local = MediaItem.from_uri("/music/song.mp3", "Local Song")
+        stream = MediaItem.from_uri(
+            "https://radio.example/live", "Radio Stream", kind=MediaKind.AUDIO,
+        )
+        video = MediaItem.from_uri(
+            "https://www.youtube.com/watch?v=vid1", "YouTube Video",
+            kind=MediaKind.VIDEO,
+        )
+        yt_playlist = MediaItem.from_uri(
+            "https://www.youtube.com/playlist?list=PLone", "YouTube Playlist",
+        )
+
+        # Local files and non-YouTube streams are ignored with a clear status.
+        playlist.list_view.set_items((local, stream))
+        button.invoke()
+        assert downloaded_videos == []
+        assert downloaded_playlists == []
+        assert "No YouTube videos or playlists" in playlist.status_label.cget("text")
+
+        # Every YouTube video/playlist in the working Playlist is downloaded;
+        # playlist links use the folder-per-playlist path and videos use the
+        # normal video queue.
+        playlist.list_view.set_items((local, video, stream, yt_playlist))
+        button.invoke()
+        assert downloaded_videos == [(video,)]
+        assert downloaded_playlists == [(yt_playlist,)]
+        assert playlist.status_label.cget("text") == (
+            "Preparing downloads for 2 YouTube items…"
+        )
+
+        playlist.list_view.set_items((video,))
+        button.invoke()
+        assert downloaded_videos[-1] == (video,)
+        assert downloaded_playlists[-1] == (yt_playlist,)
+        assert playlist.status_label.cget("text") == (
+            "Preparing downloads for 1 YouTube item…"
+        )
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_multi_select_add_star_and_delete(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

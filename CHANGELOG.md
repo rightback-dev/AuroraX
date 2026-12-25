@@ -7,6 +7,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Download all in the Playlist tab**: a toolbar button downloads every
+  YouTube video and playlist link currently in the working Playlist through
+  the existing download queue; playlist links still expand into their own
+  playlist-named folders, while local files and non-YouTube stream links are
+  ignored with a status hint when nothing is downloadable.
 - **Drag-and-drop M3U playlists** now import reliably: dropping `.m3u`/`.m3u8`
   files (including `file://` URIs with spaces or encoded characters) parses
   them and loads their entries into the Playlist. A new Settings →

@@ -403,6 +403,7 @@ class App(ctk.CTk):
         self.playlist_panel = PlaylistPanel(
             self._tab_frames["Playlist"], self.controller, self.settings,
             self.tasks, self.history, self.logos, icons=icons,
+            on_download_all=self._download_playlist_items,
         )
         self.playlist_panel.grid(row=0, column=0, sticky="nsew")
         self._wire_list_view(self.playlist_panel)
@@ -1136,6 +1137,20 @@ class App(ctk.CTk):
             suffix += 1
         taken.add(candidate.name.casefold())
         return candidate
+
+    def _download_playlist_items(self, items) -> None:
+        """Download all YouTube videos and playlists in the working Playlist."""
+        playlists = tuple(
+            item for item in items if is_youtube_playlist_url(item.uri)
+        )
+        videos = tuple(
+            item for item in items
+            if is_youtube_url(item.uri) and not is_youtube_playlist_url(item.uri)
+        )
+        if playlists:
+            self._download_playlists(playlists)
+        if videos:
+            self._download_items(videos)
 
     def _download_playlists(self, items) -> None:
         """Expand playlist link(s), saving each into a playlist-named subfolder."""

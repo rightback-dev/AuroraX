@@ -194,6 +194,11 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   Save for Later, Remove) used by `PopupMenu` and the `Delete` / `S` / `A` keys.
   Playlist dragging and `Alt+↑/↓` / `Ctrl+Shift+↑/↓` call the pure
   `core/play_queue.move_item()` helper via `PlaylistPanel._reorder()`.
+  `PlaylistPanel`'s **Download all** button filters the working Playlist to
+  YouTube URLs and calls `App._download_playlist_items()`, which routes playlist
+  rows through `_download_playlists()` (folder-per-playlist expansion) and
+  videos through `_download_items()`; local files and non-YouTube streams are
+  skipped and the panel reports when there is nothing downloadable.
 - Settings validate/clamp field-by-field; a corrupt file is moved to
   `settings.json.bak` and a corrupt history DB becomes `history.db.corrupt`.
   The working playlist, last played item and local resume point go to

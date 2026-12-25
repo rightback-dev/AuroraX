@@ -21,7 +21,7 @@ from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
 from aurorax.ui.panels import add_selected_to_favorites
 from aurorax.ui.tasks import TaskRunner
-from aurorax.ui.widgets import tool_button
+from aurorax.ui.widgets import Tooltip, tool_button
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ class PlaylistPanel(ctk.CTkFrame):
     def __init__(
         self, master, controller: PlayerController, settings: Settings,
         tasks: TaskRunner, history: HistoryStore, logos: LogoService,
-        icons: dict | None = None,
+        icons: dict | None = None, on_download_all=None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._c = controller
@@ -39,6 +39,7 @@ class PlaylistPanel(ctk.CTkFrame):
         self._history = history
         self._logos = logos
         self._icons = icons or get_icons()
+        self._on_download_all = on_download_all
         self._playlist_path: Path | None = None
 
         self.grid_rowconfigure(2, weight=1)
@@ -61,10 +62,24 @@ class PlaylistPanel(ctk.CTkFrame):
 
         reorder_bar = ctk.CTkFrame(self, fg_color="transparent")
         reorder_bar.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
-        ctk.CTkLabel(
+        self.btn_download_all = tool_button(
+            reorder_bar, self._icons, label="Download all",
+            command=self._download_all, height=30,
+            tooltip_text="Download every YouTube video and playlist in the Playlist",
+        )
+        self.btn_download_all.pack(side="right", padx=(0, 4))
+        self.btn_star = tool_button(
+            reorder_bar, self._icons, label="", icon="star",
+            command=self._star_selected, width=32, height=30,
+            tooltip_text="Add selected item(s) to Favorites",
+        )
+        self.btn_star.pack(side="right")
+        move_label = ctk.CTkLabel(
             reorder_bar, text="Move", anchor="w", font=theme.font(10, "bold"),
             text_color=theme.TEXT_DIM,
-        ).pack(side="left", padx=(3, 6))
+        )
+        move_label.pack(side="left", padx=(3, 6))
+        Tooltip(move_label, "Drag rows to reorder, or use Up / Down (Alt+↑/↓)")
         tool_button(
             reorder_bar, self._icons, label="Up", icon="up",
             command=lambda: self._move_selected(-1), height=30,
@@ -75,15 +90,6 @@ class PlaylistPanel(ctk.CTkFrame):
             command=lambda: self._move_selected(1), height=30,
             tooltip_text="Move the selected item down (Alt+↓)",
         ).pack(side="left", padx=(0, 4))
-        ctk.CTkLabel(
-            reorder_bar, text="or drag rows", anchor="w",
-            font=theme.font(10), text_color=theme.TEXT_DIM,
-        ).pack(side="left", padx=(6, 0))
-        tool_button(
-            reorder_bar, self._icons, label="", icon="star",
-            command=self._star_selected, width=32, height=30,
-            tooltip_text="Add selected item(s) to Favorites",
-        ).pack(side="right")
 
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Add files, a stream URL, or import a playlist.",
@@ -252,6 +258,25 @@ class PlaylistPanel(ctk.CTkFrame):
 
     def _star_selected(self) -> None:
         add_selected_to_favorites(self)
+
+    def _download_all(self) -> None:
+        """Download every YouTube video and playlist in the working Playlist."""
+        items = tuple(
+            item for item in self.list_view.items if is_youtube_url(item.uri)
+        )
+        if not items:
+            self.status_label.configure(
+                text="No YouTube videos or playlists to download in the Playlist."
+            )
+            return
+        if not callable(self._on_download_all):
+            self.status_label.configure(text="Downloads are not available right now.")
+            return
+        noun = "item" if len(items) == 1 else "items"
+        self.status_label.configure(
+            text=f"Preparing downloads for {len(items)} YouTube {noun}…"
+        )
+        self._on_download_all(items)
 
     def _move_selected(self, step: int) -> None:
         """Move the selected row one visible position up (-1) or down (+1)."""

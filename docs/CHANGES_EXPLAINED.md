@@ -910,6 +910,13 @@ playlist subfolders and shows the folder name in the group column, so mixed
 downloads stay neatly separated; startup cleanup covers these folders too
 while keeping partial files for any download queue that will resume.
 
+The **Playlist** tab has its own **Download all** button next to the row
+controls. It looks through everything in the working Playlist and downloads
+all YouTube videos (through the normal queue) and YouTube playlist links
+(expanded into playlist-named folders). Local files, radio/TV streams and
+other links are left alone; if the Playlist contains no YouTube items, the
+status line says so instead of opening a download dialog.
+
 ### Download progress, thumbnails and full-name tooltips
 
 - The **Downloads** tab now keeps a small progress row (with the video's
@@ -1217,3 +1224,15 @@ bookmark button (before Copy and Refresh). All act on the selected row(s):
 - **Watch Later spacing**: the status label is now hidden (grid-removed) when
   empty and the panel's search row has no extra top padding, bringing the
   toolbar buttons and search box together without changing other panels.
+
+### 11.8 Download all from the Playlist tab
+
+- The **Playlist** tab now has a **Download all** button beside the reorder
+  controls and favorite star. It finds every YouTube video and playlist link
+  in the working Playlist and sends them through the existing download flow:
+  videos join the sequential download queue, while YouTube playlist rows are
+  expanded and saved into playlist-named folders. Local files, radio/TV
+  streams and other links are ignored; if there is nothing downloadable, the
+  status line explains that instead of opening a download prompt. The old
+  “or drag rows” hint moved into the **Move** label’s hover tooltip to keep
+  the row compact at the sidebar width.

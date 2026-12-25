@@ -30,8 +30,10 @@ Screenshots use demo data.*
 - Playlists: add files, add a stream URL, or **import an M3U/M3U8 playlist**
   from a local file or a URL (IPTV lists, e.g. Free‑TV/IPTV, keep their channel
   names, logos and groups). Reorder rows with **Move Up / Down** (`Alt+↑/↓`),
-  **Ctrl+Shift+↑/↓** for a selected block, or by **dragging rows**; the working
-  playlist, last played item and local resume position are restored on restart
+  **Ctrl+Shift+↑/↓** for a selected block, or by **dragging rows**; use
+  **Download all** to send every YouTube video/playlist in the working Playlist
+  through the download queue; the working playlist, last played item and local
+  resume position are restored on restart
 - **Add to Playlist** and **Star** buttons on the Radio, TV and YouTube tabs
   (and in other lists), working on the whole multi-selection, plus a themed
   right-click context menu with Add to Playlist, Star, Save for Later, Copy
