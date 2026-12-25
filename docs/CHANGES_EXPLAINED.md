@@ -1274,3 +1274,16 @@ bookmark button (before Copy and Refresh). All act on the selected row(s):
   one fresh direct stream in the background and retries playback once. If that
   also fails, you get the normal stopped state with **Retry / Next** instead of
   silently skipping through a list.
+
+
+### 11.10 Making the right-side panel card rounded corners visible
+
+The right-side content card already set `corner_radius=14`, but its
+transparent content wrapper and panel frames filled the whole rectangle. In
+CustomTkinter those transparent frames still paint a rectangular background,
+which covered the rounded corners and outer border. Inset the wrapper by 5 px
+inside `LibrarySidebar` (matching the left navigation card's inset approach),
+so the rounded card and border show around the list panel. The Playlist toolbar
+button gaps were tightened from 4 px to 2 px to keep the sixth button fully
+visible inside the narrower content area; a screenshot check confirmed rounded
+corners on all four sides and no clipped toolbar buttons.

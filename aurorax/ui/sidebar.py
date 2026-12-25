@@ -162,8 +162,10 @@ class LibrarySidebar(ctk.CTkFrame):
         self._frames: dict[str, ctk.CTkFrame] = {}
         self._current: str | None = None
 
+        # Inset the transparent content wrapper so its rectangular children
+        # cannot paint over the outer card's rounded corners and border.
         self._content = ctk.CTkFrame(self, fg_color="transparent")
-        self._content.grid(row=0, column=0, sticky="nsew")
+        self._content.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
         self._content.grid_rowconfigure(0, weight=1)
         self._content.grid_columnconfigure(0, weight=1)
 

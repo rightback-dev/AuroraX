@@ -61,7 +61,7 @@ class PlaylistPanel(ctk.CTkFrame):
         self._tool(toolbar, "", "remove", self._remove_selected,
                    tooltip="Remove selected item")
         self._tool(toolbar, "", "trash", self._clear, kind="danger",
-                   tooltip="Clear the playlist")
+                   tooltip="Clear the playlist", gap=0)
 
         reorder_bar = ctk.CTkFrame(self, fg_color="transparent")
         reorder_bar.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
@@ -106,12 +106,12 @@ class PlaylistPanel(ctk.CTkFrame):
         controller.subscribe(self._sync_playing_row)
 
     def _tool(self, parent, text: str, icon: str, command, *, kind: str = "secondary",
-              tooltip: str | None = None) -> ctk.CTkButton:
+              tooltip: str | None = None, gap: int = 2) -> ctk.CTkButton:
         button = tool_button(
             parent, self._icons, label=text, icon=icon, command=command,
             kind=kind, tooltip_text=tooltip or text or None,
         )
-        button.pack(side="left", padx=(0, 4))
+        button.pack(side="left", padx=(0, gap))
         return button
 
     # --------------------------------------------------------------- actions

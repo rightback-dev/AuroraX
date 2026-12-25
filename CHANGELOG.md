@@ -157,6 +157,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
 
 ### Fixed
+- **Rounded corners on the right-side content card are visible**: the
+  transparent content wrapper inside `LibrarySidebar` now has a small inset, so
+  its rectangular panel children no longer paint over the outer card's
+  `corner_radius=14` corners and border. The Playlist toolbar gaps were
+  tightened to keep all six buttons fully visible at the new inner width.
 - **Playlist edits and YouTube search settings survive an abrupt restart**:
   every intended working-Playlist change (add, import, clear, remove, reorder,
   drag, add from panels) is written immediately instead of waiting for a clean

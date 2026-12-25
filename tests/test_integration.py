@@ -525,10 +525,16 @@ def test_playlist_icons_and_download_all_spacing(tmp_path, monkeypatch):
         for button, label in ((playlist.btn_up, "Up"), (playlist.btn_down, "Down")):
             assert button.cget("text") == label
             assert button.winfo_width() >= button.winfo_reqwidth()
+        for button in playlist.btn_import.master.winfo_children():
+            assert button.winfo_width() >= button.winfo_reqwidth()
         assert (
             playlist.btn_down.winfo_x() + playlist.btn_down.winfo_width()
             < playlist.btn_star.winfo_x()
         )
+        # The transparent content wrapper is inset so it cannot paint over
+        # the rounded corners and border of the right-side panel card.
+        assert app.tabs._content.winfo_rootx() > app.tabs.winfo_rootx()
+        assert app.tabs._content.winfo_rooty() > app.tabs.winfo_rooty()
         gap = playlist.btn_download_all.winfo_rootx() - (
             playlist.btn_star.winfo_rootx() + playlist.btn_star.winfo_width()
         )
