@@ -272,8 +272,13 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   renders the YouTube thumbnail in the list; non-matching local files keep the
   letter placeholder.
   `DownloadsPanel` scans the folder with `MEDIA_EXTS`, skips temporary
-  download artefacts, and confirms deletions on the Tk thread. It wires
-  `on_rename` from `App._wire_list_view()`: `MediaListView` exposes a
+  download artefacts, and confirms deletions on the Tk thread. It also scans
+  one level of non-hidden playlist subfolders, sets each nested item's `group`
+  to its folder name, and removes empty playlist folders after deletions.
+  Startup cleanup walks direct child folders too (clearing orphaned
+  `.incomplete/` and temporary files while skipping folders still referenced
+  by a saved download queue). It wires `on_rename` from
+  `App._wire_list_view()`: `MediaListView` exposes a
   single-selection **Rename** context entry and `F2`, `downloads.renamed_file_path()`
   validates names while preserving the extension, and `HistoryStore.rename_local_item()`
   moves the file's Recent/Favorite/resume records. `MediaListView` shows a hover
@@ -309,7 +314,18 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   routes selected playlist rows through `App._download_playlists` and selected
   videos through `App._download_items`; Watch Later calls
   `App._save_for_later`. Download all expands the playlist on `TaskRunner`
-  before queueing its videos through the normal sequential download pipeline.
+  before queueing its videos through the normal sequential download pipeline
+  with per-playlist folder overrides: `safe_folder_name()` sanitizes the
+  playlist title into a cross-platform subfolder name under the downloads
+  root, duplicate titles in one batch get ` (2)`/` (3)` suffixes, and an
+  existing directory is reused when the same playlist is downloaded again.
+- `ui/panels/watch_later_panel.py` treats saved YouTube playlist rows like
+  YouTube playlist results: activating one expands it through `expand_youtube()`
+  on `TaskRunner` into a drill-down video list with a back button + breadcrumb,
+  disables Remove/Clear while browsing the playlist, saves/restores the saved
+  list search query, and restores the saved list with an error dialog if the
+  expansion fails. Ordinary saved stream links still call `play_items()`
+  directly.
 - Settings has `youtube_remember_query` (default `True`). When off, the settings
   loader, `App._apply_settings_changes()` and the YouTube panel all clear
   `youtube_last_query`; the panel neither restores nor saves a search query.

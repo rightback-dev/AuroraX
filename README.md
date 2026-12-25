@@ -43,7 +43,9 @@ Screenshots use demo data.*
 - **Up Next** queue view (**Queue** button in the header or `Q`): see upcoming
   items, jump to one, move or remove queue entries
 - **Watch Later** tab for saved stream/playlist links (right-click → *Save for
-  Later*), backed by the local SQLite database
+  Later*), backed by the local SQLite database. Saved YouTube playlists open
+  into their videos with a back button and breadcrumb so you can pick one to
+  play; ordinary saved links play directly
 - **YouTube downloads** to `~/Downloads/AuroraX` (configurable in Settings):
   right-click any YouTube video in **any tab** → *Download video*, choose the
   quality each time (default) or reuse the YouTube playback quality, pick
@@ -53,7 +55,9 @@ Screenshots use demo data.*
   manage saved files in the **Downloads** tab (with video thumbnails in the
   list): play, search, Open Folder, **Rename** (right-click or `F2`, keeping
   the file extension), Remove / Clear with confirmation, Add to Playlist and
-  Star. Interrupted downloads are **resumable**: closing the app stops the
+  Star. **Download all** on YouTube playlists saves each playlist's videos
+  into a subfolder named after the playlist inside the downloads folder, and
+  the Downloads tab groups those files by playlist folder. Interrupted downloads are **resumable**: closing the app stops the
   active yt-dlp process while keeping its partial files in a hidden
   `.incomplete/` folder inside the download folder, saves the active + queued
   jobs in `data/download_queue.json`, and on the next launch continues the

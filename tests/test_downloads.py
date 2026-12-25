@@ -11,6 +11,7 @@ from aurorax.services.downloads import (
     clear_incomplete_downloads,
     download_youtube,
     incomplete_dir,
+    safe_folder_name,
 )
 from aurorax.services.ytdlp import YtDlpError
 
@@ -61,6 +62,21 @@ def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
     paths = [cmd[index + 1] for index, value in enumerate(cmd) if value == "-P"]
     assert paths == ["/tmp/AuroraX", "temp:/tmp/AuroraX/.incomplete"]
     assert cmd[-1] == "https://youtu.be/abc123"
+
+
+def test_safe_folder_name_sanitizes_playlist_titles():
+    assert safe_folder_name("Morning Lo-Fi") == "Morning Lo-Fi"
+    assert safe_folder_name("  AC/DC: Live?  ") == "AC_DC_ Live"
+    assert safe_folder_name("Mix\t\n2024") == "Mix 2024"
+    assert safe_folder_name("What?*<>|\"\\") == "What"
+    assert safe_folder_name("..") == "YouTube Playlist"
+    assert safe_folder_name("   ") == "YouTube Playlist"
+    assert safe_folder_name("", fallback="Custom") == "Custom"
+    assert safe_folder_name("CON") == "_CON"
+    assert safe_folder_name("nul.txt") == "_nul.txt"
+    assert safe_folder_name("A" * 200) == "A" * 120
+    assert len(safe_folder_name("界" * 120).encode("utf-8")) <= 180
+    assert "\\" not in safe_folder_name("a\\b") and "/" not in safe_folder_name("a/b")
 
 
 def test_build_download_command_reports_missing_ytdlp(monkeypatch):

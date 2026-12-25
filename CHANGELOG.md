@@ -19,6 +19,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
   queue / playlist expansion, save or remove the selected result(s) from Watch
   Later with status feedback, and select every result for batch actions with
   one click.
+- **Watch Later playlist drill-down**: saved YouTube playlist links now open
+  into their videos in the Watch Later list (with a back button and playlist
+  breadcrumb) so you can pick and play a video; ordinary saved links still
+  play directly, and failed/empty playlist expansions restore the saved list
+  with a clear error.
+- **Organized playlist downloads**: **Download all** on one or more playlists
+  saves each playlist's videos inside a sanitized subfolder named after the
+  playlist inside the downloads folder (duplicate names get ` (2)`, ` (3)`;
+  existing playlist folders are reused). The **Downloads** tab now scans those
+  playlist subfolders too, shows the folder name as each row's group, and
+  removes empty playlist folders after deleting their files; startup cleanup
+  covers playlist subfolders while preserving partial files for saved resume
+  queues.
 - **Resumable download queue**: closing AuroraX (or an unexpected interruption)
   now preserves the active download instead of deleting it. Partial files live
   in a hidden `.incomplete/` folder inside the downloads folder, queue metadata

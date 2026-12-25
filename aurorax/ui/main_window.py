@@ -28,6 +28,7 @@ from aurorax.services.downloads import (
     clear_incomplete_downloads,
     download_youtube,
     fetch_thumbnail,
+    safe_folder_name,
 )
 from aurorax.services.epg import EpgService
 from aurorax.services.logos import LogoService
@@ -110,15 +111,28 @@ class App(ctk.CTk):
         settings = settings_store.load()
         queue_path = config.data_dir() / "download_queue.json"
         saved_downloads = load_download_queue(queue_path)
-        cleanup_partial_downloads(settings.effective_download_dir)
-        for entry in saved_downloads:
-            folder = Path(entry.folder).expanduser()
-            if folder != settings.effective_download_dir.expanduser():
-                cleanup_partial_downloads(folder)
-        # Keep .incomplete only for a saved queue that will resume from it.
+        downloads_root = settings.effective_download_dir
         pending_folders = {Path(entry.folder).expanduser() for entry in saved_downloads}
-        if settings.effective_download_dir.expanduser() not in pending_folders:
-            clear_incomplete_downloads(settings.effective_download_dir)
+        cleanup_partial_downloads(downloads_root)
+        for folder in pending_folders:
+            if folder != downloads_root.expanduser():
+                cleanup_partial_downloads(folder)
+        # Clean abandoned playlist subfolders too, while keeping .incomplete for
+        # any saved queue entry that will resume from that exact folder.
+        try:
+            child_folders = [
+                path for path in downloads_root.expanduser().iterdir()
+                if path.is_dir() and not path.name.startswith(".")
+            ]
+        except OSError:
+            child_folders = []
+        for child in child_folders:
+            cleanup_partial_downloads(child)
+            if child not in pending_folders:
+                clear_incomplete_downloads(child)
+        # Keep .incomplete only for a saved queue that will resume from it.
+        if downloads_root.expanduser() not in pending_folders:
+            clear_incomplete_downloads(downloads_root)
         theme.apply_theme(settings.theme_mode)
 
         super().__init__()
@@ -171,6 +185,7 @@ class App(ctk.CTk):
         self._download_active_task: dict | None = None
         self._download_queue_path = queue_path
         self._download_seq = 0
+        self._download_folder_overrides: dict[str, Path] | None = None
         self._focus_after: str | None = None
         self._shortcut_overlay = None
         self._app_focused = True
@@ -455,7 +470,9 @@ class App(ctk.CTk):
         elif name == "Watch Later":
             panel = WatchLaterPanel(
                 frame, self.controller, self.history, self.logos,
-                on_add_to_playlist=self._add_to_playlist, icons=icons,
+                settings=self.settings, tasks=self.tasks,
+                on_add_to_playlist=self._add_to_playlist,
+                on_enable_ytdl=self._enable_youtube, icons=icons,
             )
             self.watch_later_panel = panel
         elif name == "Downloads":
@@ -1053,6 +1070,27 @@ class App(ctk.CTk):
             self._make_thumbnail(data, (64, 36)),
         )
 
+    def _choose_download_options(self, videos, *, title: str | None = None):
+        """Ask for quality/kind when configured; returns ``None`` if cancelled."""
+        quality = self.settings.youtube_quality
+        kind = "video"
+        if self.settings.download_quality_mode == "ask":
+            if title is None:
+                title = (
+                    f"Download “{videos[0].title}”" if len(videos) == 1
+                    else f"Download {len(videos)} videos"
+                )
+            large_thumb, small_thumb = self._download_thumbnails(videos[0].uri)
+            options = dialogs.DownloadOptionsDialog(
+                self, title, thumbnail=large_thumb,
+            ).show()
+            if options is None:
+                return None
+            quality, kind = options["quality"], options["kind"]
+        else:
+            small_thumb = None
+        return quality, kind, small_thumb
+
     def _download_items(self, items) -> None:
         """Queue selected YouTube videos to download one at a time."""
         videos = tuple(
@@ -1061,31 +1099,42 @@ class App(ctk.CTk):
         )
         if not videos:
             return
-        quality = self.settings.youtube_quality
-        kind = "video"
-        if self.settings.download_quality_mode == "ask":
-            title = (
-                f"Download “{videos[0].title}”" if len(videos) == 1
-                else f"Download {len(videos)} videos"
-            )
-            large_thumb, small_thumb = self._download_thumbnails(videos[0].uri)
-            options = dialogs.DownloadOptionsDialog(
-                self, title, thumbnail=large_thumb,
-            ).show()
-            if options is None:
-                return
-            quality, kind = options["quality"], options["kind"]
-        else:
-            small_thumb = None
-        folder = self.settings.effective_download_dir
+        options = self._choose_download_options(videos)
+        if options is None:
+            return
+        quality, kind, small_thumb = options
+        overrides = self._download_folder_overrides or {}
+        default_folder = self.settings.effective_download_dir
         for index, item in enumerate(videos, start=1):
             self._queue_download(
-                item, folder, quality, kind, index, len(videos),
+                item, overrides.get(item.uri, default_folder),
+                quality, kind, index, len(videos),
                 small_thumb if index == 1 else None,
             )
 
+    def _playlist_download_folder(
+        self, root: Path, title: str, taken: set[str],
+    ) -> Path:
+        """Choose a playlist-named folder inside the downloads root.
+
+        Existing folders are reused when downloading the same playlist again;
+        duplicate names within one batch (or a conflicting file) get `` (2)``,
+        `` (3)`` and so on.
+        """
+        base = safe_folder_name(title, fallback="YouTube Playlist")
+        candidate = root / base
+        suffix = 2
+        while (
+            candidate.name.casefold() in taken
+            or (candidate.exists() and not candidate.is_dir())
+        ):
+            candidate = root / f"{base} ({suffix})"
+            suffix += 1
+        taken.add(candidate.name.casefold())
+        return candidate
+
     def _download_playlists(self, items) -> None:
-        """Expand playlist link(s) in the background, then download every video."""
+        """Expand playlist link(s), saving each into a playlist-named subfolder."""
         playlists = tuple(
             item for item in items if is_youtube_playlist_url(item.uri)
         )
@@ -1095,17 +1144,44 @@ class App(ctk.CTk):
         self._download_status(f"Loading {noun}…")
 
         def work():
-            videos: list[MediaItem] = []
+            expanded = []
             for playlist in playlists:
                 result = expand_youtube(playlist.uri)
-                videos.extend(result.items)
-            return tuple(videos)
+                title = str(getattr(result, "title", "") or "").strip()
+                generic = {"", "youtube", "youtube playlist", "playlist"}
+                if title.casefold() in generic:
+                    item_title = (playlist.title or "").strip()
+                    if item_title.casefold() not in generic:
+                        title = item_title
+                expanded.append((
+                    title or "YouTube Playlist", tuple(result.items),
+                ))
+            return tuple(expanded)
 
-        def done(videos) -> None:
+        def done(expanded) -> None:
+            videos = tuple(
+                video for _title, playlist_items in expanded
+                for video in playlist_items
+            )
             if not videos:
                 self._download_status("Nothing to download from that playlist.")
                 return
-            self._download_items(videos)
+            root = self.settings.effective_download_dir
+            taken: set[str] = set()
+            folder_overrides: dict[str, Path] = {}
+            for title, playlist_items in expanded:
+                if not playlist_items:
+                    continue
+                folder = self._playlist_download_folder(root, title, taken)
+                for item in playlist_items:
+                    folder_overrides[item.uri] = folder
+            # _download_items() asks for quality/kind once and queues the batch;
+            # overrides route each video into its playlist's folder.
+            self._download_folder_overrides = folder_overrides
+            try:
+                self._download_items(videos)
+            finally:
+                self._download_folder_overrides = None
 
         def failed(exc: Exception) -> None:
             message = (

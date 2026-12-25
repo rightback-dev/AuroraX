@@ -182,28 +182,50 @@ class DownloadsPanel(ctk.CTkFrame):
         return button
 
     def refresh(self) -> None:
-        """Scan the configured downloads folder (newest first)."""
+        """Scan the downloads folder and playlist subfolders (newest first)."""
         folder = self._settings.effective_download_dir
         if not folder.is_dir():
             self.list_view.set_items(())
             return
+        found: list[tuple[float, Path, str | None]] = []
         try:
-            paths = [
-                path for path in folder.iterdir()
-                if path.is_file() and path.suffix.lower() in MEDIA_EXTS
-                and not is_partial_download(path.name)
-            ]
+            entries = list(folder.iterdir())
         except OSError:
             log.debug("could not scan downloads folder %s", folder, exc_info=True)
             self.list_view.set_items(())
             return
-        paths.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+        for entry in entries:
+            try:
+                if entry.is_file():
+                    candidates = ((entry, None),)
+                elif entry.is_dir() and not entry.name.startswith("."):
+                    candidates = tuple(
+                        (child, entry.name) for child in entry.iterdir()
+                        if child.is_file()
+                    )
+                else:
+                    continue
+            except OSError:
+                continue
+            for path, group in candidates:
+                if path.suffix.lower() not in MEDIA_EXTS or is_partial_download(path.name):
+                    continue
+                try:
+                    found.append((path.stat().st_mtime, path, group))
+                except OSError:
+                    continue
+        found.sort(key=lambda entry: entry[0], reverse=True)
         items = []
-        for path in paths:
+        for _mtime, path, group in found:
             item = MediaItem.from_path(path)
+            changes = {}
+            if group:
+                changes["group"] = group
             logo = thumbnail_url_for_filename(path.name)
             if logo:
-                item = replace(item, logo=logo)
+                changes["logo"] = logo
+            if changes:
+                item = replace(item, **changes)
             items.append(item)
         self.list_view.set_items(items)
 
@@ -298,6 +320,14 @@ class DownloadsPanel(ctk.CTkFrame):
                 Path(item.uri).unlink()
             except OSError as exc:
                 failed.append(f"{item.title}: {exc}")
+        root = self._settings.effective_download_dir
+        for parent in {Path(item.uri).parent for item in items}:
+            if parent == root:
+                continue
+            try:
+                parent.rmdir()  # only removes a now-empty playlist folder
+            except OSError:
+                pass
         if failed:
             dialogs.show_error(
                 self, "Remove Downloads", "Could not delete:\n" + "\n".join(failed[:5]),

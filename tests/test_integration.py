@@ -1245,6 +1245,166 @@ def test_multiple_downloads_run_one_at_a_time(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
+def test_playlist_downloads_are_grouped_into_playlist_folders(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import time
+    from pathlib import Path
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.services.ytdlp import YouTubeResult
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    monkeypatch.setattr(
+        "aurorax.storage.settings.Settings.effective_download_dir",
+        property(lambda _self: folder),
+    )
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        monkeypatch.setattr(
+            dialogs.DownloadOptionsDialog, "show",
+            lambda _self: {"quality": "480p", "kind": "video"},
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.fetch_thumbnail", lambda _uri: None,
+        )
+        playlist_a = MediaItem.from_uri(
+            "https://www.youtube.com/playlist?list=PLa", "AC/DC: Live?",
+            group="Group A · 2 videos",
+        )
+        playlist_b = MediaItem.from_uri(
+            "https://www.youtube.com/playlist?list=PLb", "Chill Mix",
+            group="Group B · 1 video",
+        )
+        playlist_c = MediaItem.from_uri(
+            "https://www.youtube.com/playlist?list=PLc", "Chill Mix",
+            group="Group C · 1 video",
+        )
+        videos_a = (
+            MediaItem.from_uri(
+                "https://www.youtube.com/watch?v=aaaa1111111", "A One",
+                kind=MediaKind.VIDEO,
+            ),
+            MediaItem.from_uri(
+                "https://www.youtube.com/watch?v=aaaa2222222", "A Two",
+                kind=MediaKind.VIDEO,
+            ),
+        )
+        videos_b = (
+            MediaItem.from_uri(
+                "https://www.youtube.com/watch?v=bbbb1111111", "B One",
+                kind=MediaKind.VIDEO,
+            ),
+        )
+        videos_c = (
+            MediaItem.from_uri(
+                "https://www.youtube.com/watch?v=cccc1111111", "C One",
+                kind=MediaKind.VIDEO,
+            ),
+        )
+        all_videos = (*videos_a, *videos_b, *videos_c)
+        files = {
+            video.uri: f"{video.title} [{video.uri.rsplit('=', 1)[-1]}].mp4"
+            for video in all_videos
+        }
+        results = {
+            playlist_a.uri: YouTubeResult(title="AC/DC: Live?", items=videos_a),
+            playlist_b.uri: YouTubeResult(title="", items=videos_b),
+            playlist_c.uri: YouTubeResult(title="YouTube", items=videos_c),
+        }
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.expand_youtube",
+            lambda uri: results[uri],
+        )
+        calls = []
+
+        def fake_download(
+            url, target, quality, *, kind="video", on_progress=None, control=None,
+        ):
+            target_dir = Path(target)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            calls.append((url, target_dir, quality, kind))
+            saved = target_dir / files[url]
+            saved.write_bytes(b"video")
+            if on_progress:
+                on_progress(100.0)
+            return saved
+
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.download_youtube", fake_download,
+        )
+        app._download_playlists((playlist_a, playlist_b, playlist_c))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            app.tasks._poll()
+            app.update_idletasks()
+            if len(calls) == 4 and not app._download_jobs and not app._download_queue:
+                break
+            time.sleep(0.005)
+        assert len(calls) == 4
+        assert not app._download_jobs and not app._download_queue
+        assert [path.name for _url, path, _quality, _kind in calls] == [
+            "AC_DC_ Live", "AC_DC_ Live", "Chill Mix", "Chill Mix (2)",
+        ]
+        assert all(
+            quality == "480p" and kind == "video"
+            for _url, _path, quality, kind in calls
+        )
+        assert [url for url, *_ in calls] == [video.uri for video in all_videos]
+        expected_dirs = (
+            folder / "AC_DC_ Live",
+            folder / "AC_DC_ Live",
+            folder / "Chill Mix",
+            folder / "Chill Mix (2)",
+        )
+        for (url, _target, _quality, _kind), expected in zip(
+            calls, expected_dirs, strict=True
+        ):
+            assert (expected / files[url]).is_file()
+
+        # The Downloads tab lists playlist files with their folder as group.
+        app._select_section("Downloads")
+        downloads = app.downloads_panel
+        downloads.refresh()
+        assert {item.title: item.group for item in downloads.list_view.items} == {
+            "A One [aaaa1111111]": "AC_DC_ Live",
+            "A Two [aaaa2222222]": "AC_DC_ Live",
+            "B One [bbbb1111111]": "Chill Mix",
+            "C One [cccc1111111]": "Chill Mix (2)",
+        }
+
+        # Downloading the same playlist again reuses its existing folder.
+        calls.clear()
+        app._download_playlists((playlist_b,))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            app.tasks._poll()
+            app.update_idletasks()
+            if calls and not app._download_jobs and not app._download_queue:
+                break
+            time.sleep(0.005)
+        assert len(calls) == 1
+        assert calls[0][1] == folder / "Chill Mix"
+        assert not (folder / "Chill Mix (3)").exists()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_pause_and_cancel_active_download(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")
@@ -2132,6 +2292,151 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
         app.update_idletasks()
         assert app.history.is_playlist_saved(first.uri) is False
         assert youtube.list_view.items == ()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_watch_later_opens_youtube_playlist_and_plays_selected_video(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import time
+
+    from aurorax.core.models import MediaItem
+    from aurorax.services.ytdlp import YouTubeResult, YtDlpError
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.enable_ytdl = True
+        app.controller.set_ytdl_enabled(True)
+        playlist = MediaItem.from_uri(
+            "https://www.youtube.com/playlist?list=PLwatch",
+            "Watch Playlist", logo="https://i.ytimg.com/vi/thumb/mqdefault.jpg",
+            group="Soul Lo Fi · 2 videos",
+        )
+        app.history.set_playlist_saved(playlist)
+        watch = app._ensure_panel("Watch Later")
+        app._select_section("Watch Later")
+        app.update_idletasks()
+        app.update()
+        watch.refresh()
+        assert [item.uri for item in watch.list_view.items] == [playlist.uri]
+
+        def wait_for(predicate):
+            for _ in range(300):
+                app.tasks._poll()
+                app.update_idletasks()
+                if predicate():
+                    return True
+                time.sleep(0.005)
+            return predicate()
+
+        videos = (
+            MediaItem.from_uri(
+                "https://www.youtube.com/watch?v=watch1", "Playlist Video One",
+            ),
+            MediaItem.from_uri(
+                "https://www.youtube.com/watch?v=watch2", "Playlist Video Two",
+            ),
+        )
+        expand_calls = []
+
+        def fake_expand(uri):
+            expand_calls.append(uri)
+            return YouTubeResult(title="Watch Playlist", items=videos)
+
+        monkeypatch.setattr(
+            "aurorax.ui.panels.watch_later_panel.expand_youtube", fake_expand,
+        )
+
+        # A search filter on the saved list must not hide the playlist's videos.
+        if watch.list_view.search_entry is not None:
+            watch.list_view.search_entry.insert(0, "watch playlist")
+            watch.list_view._rebuild_rows()
+
+        watch.list_view.reveal_index(0)
+        watch._play_from(0)
+        assert wait_for(
+            lambda: watch._view == "playlist" and len(watch.list_view.items) == 2
+        )
+        assert expand_calls == [playlist.uri]
+        assert watch._current_playlist.title == "Watch Playlist"
+        assert watch.btn_back.winfo_ismapped()
+        assert watch.back_row.winfo_ismapped()
+        if watch.list_view.search_entry is not None:
+            assert watch.list_view.search_entry.get() == ""
+        assert [item.title for item in watch.list_view.items] == [
+            "Playlist Video One", "Playlist Video Two",
+        ]
+        assert "Watch Playlist" in watch.crumb_label.full_text
+        assert "Soul Lo Fi" in watch.crumb_label.full_text
+        assert watch.btn_remove.cget("state") == "disabled"
+        assert watch.btn_clear.cget("state") == "disabled"
+
+        played = []
+        monkeypatch.setattr(
+            app.controller, "play_items",
+            lambda items, start=0: played.append((tuple(items), start)),
+        )
+        watch.list_view.reveal_index(1)
+        watch._play_from(1)
+        assert played == [(videos, 1)]
+        assert expand_calls == [playlist.uri]
+
+        watch._back_to_saved()
+        app.update_idletasks()
+        assert watch._view == "saved"
+        assert [item.uri for item in watch.list_view.items] == [playlist.uri]
+        assert not watch.btn_back.winfo_ismapped()
+        assert watch.btn_remove.cget("state") == "normal"
+        assert watch.btn_clear.cget("state") == "normal"
+
+        # A failed expansion restores the saved list and reports the error.
+        errors = []
+        monkeypatch.setattr(
+            dialogs, "show_error",
+            lambda _parent, title, message: errors.append((title, message)),
+        )
+
+        def fail_expand(_uri):
+            raise YtDlpError("That YouTube playlist is empty or unavailable.")
+
+        monkeypatch.setattr(
+            "aurorax.ui.panels.watch_later_panel.expand_youtube", fail_expand,
+        )
+        watch.list_view.reveal_index(0)
+        watch._play_from(0)
+        assert wait_for(lambda: bool(errors))
+        assert errors == [(
+            "YouTube Playlist", "That YouTube playlist is empty or unavailable.",
+        )]
+        assert watch._view == "saved"
+        assert [item.uri for item in watch.list_view.items] == [playlist.uri]
+        assert not watch.btn_back.winfo_ismapped()
+
+        # Ordinary saved links still play directly without playlist expansion.
+        ordinary = MediaItem.from_uri("https://example.com/live", "Saved Stream")
+        app.history.set_playlist_saved(ordinary)
+        watch.refresh()
+        saved_items = watch.list_view.items
+        ordinary_index = next(
+            index for index, item in enumerate(saved_items) if item.uri == ordinary.uri
+        )
+        watch.list_view.reveal_index(ordinary_index)
+        watch._play_from(ordinary_index)
+        assert watch._view == "saved"
+        assert played[-1] == (saved_items, ordinary_index)
     finally:
         app._on_close()
         gc.unfreeze()

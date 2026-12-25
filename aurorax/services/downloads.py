@@ -375,6 +375,26 @@ def renamed_file_path(path: str | Path, new_name: str) -> Path:
     return source.with_name(f"{raw}{suffix}")
 
 
+def safe_folder_name(title: str, fallback: str = "YouTube Playlist") -> str:
+    """Turn a playlist title into a safe, cross-platform folder name."""
+    text = " ".join(str(title or "").split())
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]+', "_", text)
+    text = text.strip(" ._-")
+    if not text:
+        return fallback
+    base = text.split(".", 1)[0].strip().upper()
+    if base in {
+        "CON", "PRN", "AUX", "NUL",
+        *(f"COM{index}" for index in range(1, 10)),
+        *(f"LPT{index}" for index in range(1, 10)),
+    }:
+        text = f"_{text}"
+    text = text[:120].rstrip(" ._-")
+    if len(text.encode("utf-8")) > 180:
+        text = text.encode("utf-8")[:180].decode("utf-8", "ignore").rstrip(" ._-")
+    return text or fallback
+
+
 def fetch_thumbnail(uri: str) -> bytes | None:
     """Fetch a small YouTube thumbnail (best-effort, short timeout)."""
     video_id = video_id_from_uri(uri)

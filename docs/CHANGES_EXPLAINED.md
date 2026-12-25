@@ -825,7 +825,7 @@ If you stop a video at `4:55` and play it again later, AuroraX starts at
 | Feature | What it does |
 | --- | --- |
 | **Queue** button (or `Q`) | Opens the *Up Next* dialog showing the playback queue with Play, Up, Down and Remove |
-| **Watch Later** tab | Shows links saved with right-click → *Save for Later*; click again to remove |
+| **Watch Later** tab | Shows links saved with right-click → *Save for Later*; click again to remove. Saved YouTube playlists open into their videos (with a back button/breadcrumb) so you can play a chosen video, while ordinary links play directly |
 | **TV Now / Next strip** | Shows the current and upcoming programme from the cached XMLTV guide for the playing channel |
 | **Radio Sort** button | Sort stations by Popular, Most votes, Bitrate or Name A–Z (remembered between runs) |
 | **`1×` speed button** | Cycles playback speed through 0.75×, 1×, 1.25×, 1.5×, 2× |
@@ -890,6 +890,18 @@ folder: double-click/Enter plays a file, search finds it, **Open Folder**
 opens your file manager, and **Remove** / **Clear** ask for confirmation before
 deleting files from disk. The usual right-click actions (Add to Playlist, Star,
 Download for YouTube links) also work there.
+
+### Playlist downloads get their own folder
+
+Choosing **Download all** on a YouTube playlist now expands it and saves its
+videos in a subfolder named after the playlist inside your downloads folder,
+for example `~/Downloads/AuroraX/Morning Lo-Fi/`. Unsafe filename characters
+are sanitized, long titles are shortened safely, duplicate playlist names in
+one batch get ` (2)`, ` (3)` and so on, and downloading the same playlist
+again reuses its existing folder. The **Downloads** tab also scans these
+playlist subfolders and shows the folder name in the group column, so mixed
+downloads stay neatly separated; startup cleanup covers these folders too
+while keeping partial files for any download queue that will resume.
 
 ### Download progress, thumbnails and full-name tooltips
 
@@ -967,7 +979,13 @@ While browsing playlists you can:
   double-click to reopen one.
 - Right-click a playlist and choose **Download all** (the playlist is expanded
   in the background first, then its videos join the normal one-at-a-time
-  download queue).
+  download queue; each playlist is saved into its own playlist-named
+  subfolder inside the downloads folder).
+
+Saved YouTube playlists in the **Watch Later** tab also open into their videos
+when activated, using the same back button + breadcrumb and background
+expansion, so you can choose a video from a saved playlist and play it; normal
+saved stream links still play directly.
 
 Every list row’s right-click menu also has **Copy link** (or **Copy links**
 for a multi-selection, one per line).
@@ -1156,3 +1174,22 @@ bookmark button (before Copy and Refresh). All act on the selected row(s):
   slow/expiring HLS ones. Finally, a temporary `AURORAX_HOME` (tests or probes)
   now also isolates the default download folder, so it cannot remove partial
   fragments belonging to a running app in the real `~/Downloads/AuroraX`.
+
+### 11.6 Watch Later playlist drill-down and playlist download folders
+
+- **Watch Later playlists** now open like playlist rows in the YouTube tab:
+  activating a saved YouTube playlist expands it through `expand_youtube()` on
+  `TaskRunner` into a video list with a **Watch Later** back button and
+  playlist breadcrumb. A selected video is played from that list; Remove/Clear
+  are disabled while browsing the playlist, an active saved-list search is
+  cleared and restored on return, and an empty/failed expansion returns to the
+  saved list with a clear error dialog. Ordinary saved links are unchanged.
+- **Organized playlist downloads**: **Download all** expands every selected
+  playlist and routes each video into a sanitized playlist-named folder inside
+  the downloads folder (`safe_folder_name()` handles invalid characters,
+  reserved Windows names, trailing dots/spaces and length limits; duplicate
+  titles in one batch get numbered suffixes, existing folders are reused).
+  The **Downloads** tab scans those subfolders, displays the folder as the
+  row group, and removes empty playlist folders after deletions; startup
+  cleanup covers playlist subfolders while keeping `.incomplete/` partials for
+  queued downloads that will resume.
