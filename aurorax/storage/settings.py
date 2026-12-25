@@ -36,6 +36,7 @@ YT_QUALITY_DEFAULT = "720p"
 _YT_MODES = ("videos", "music", "playlists")
 _RADIO_SORTS = ("clickcount", "votes", "bitrate", "name")
 _DOWNLOAD_QUALITY_MODES = ("ask", "youtube")
+PLAYLIST_IMPORT_MODES = ("append", "replace")
 THEME_MODES = ("dark", "light", "system")
 
 
@@ -51,6 +52,7 @@ class Settings:
     scan_subfolders: bool = False
     confirm_exit: bool = True
     confirm_clear_queue: bool = True  # ask before wiping the playlist
+    playlist_import_mode: str = "append"  # adding/dropping a playlist: append or replace
     enable_ytdl: bool = False  # let mpv use yt-dlp (YouTube/Twitch links)
     youtube_limit: int = YT_LIMIT_DEFAULT  # default results per YouTube search (1-100)
     youtube_search_mode: str = "videos"  # default YouTube category
@@ -129,6 +131,8 @@ class Settings:
             clean["radio_sort"] = defaults.radio_sort
         if clean["download_quality_mode"] not in _DOWNLOAD_QUALITY_MODES:
             clean["download_quality_mode"] = defaults.download_quality_mode
+        if clean["playlist_import_mode"] not in PLAYLIST_IMPORT_MODES:
+            clean["playlist_import_mode"] = defaults.playlist_import_mode
         clean["download_dir"] = clean["download_dir"].strip()[:400]
         clean["playback_speed"] = max(0.5, min(2.0, clean["playback_speed"]))
         clean["youtube_last_query"] = clean["youtube_last_query"].strip()[:200]

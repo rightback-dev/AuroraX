@@ -11,6 +11,8 @@ import tkinter as tk
 from collections import deque
 from pathlib import Path
 from queue import Empty, SimpleQueue
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 
 import customtkinter as ctk
 from PIL import Image, ImageTk
@@ -846,6 +848,8 @@ class App(ctk.CTk):
         s = self.settings
         s.confirm_exit = bool(changes["confirm_exit"])
         s.confirm_clear_queue = bool(changes["confirm_clear_queue"])
+        import_mode = changes.get("playlist_import_mode", s.playlist_import_mode)
+        s.playlist_import_mode = import_mode if import_mode in ("append", "replace") else "append"
         s.scan_subfolders = bool(changes["scan_subfolders"])
         s.seek_step = max(1, min(120, int(changes["seek_step"])))
         s.seek_step_long = max(1, min(600, int(changes["seek_step_long"])))
@@ -1513,17 +1517,38 @@ class App(ctk.CTk):
         except tk.TclError:
             pass
 
+    @staticmethod
+    def _decode_drop_entry(raw) -> list[str]:
+        """Turn a dropped file URI / newline text into plain local paths or URLs."""
+        value = str(raw).strip()
+        if not value:
+            return []
+        parts = (
+            [part.strip() for part in value.splitlines() if part.strip()]
+            if "\n" in value or "\r" in value else [value]
+        )
+        decoded: list[str] = []
+        for part in parts:
+            if part.lower().startswith("file://"):
+                parsed = urlparse(part)
+                path = url2pathname(unquote(parsed.path))
+                if parsed.netloc and parsed.netloc.lower() != "localhost":
+                    path = f"//{parsed.netloc}{path}"
+                part = path
+            decoded.append(part)
+        return decoded
+
     def _on_drop(self, event) -> None:
         self._on_drag_leave()
         try:
-            entries = self.tk.splitlist(event.data)
+            raw_entries = self.tk.splitlist(event.data)
         except tk.TclError:
-            entries = [event.data]
+            raw_entries = [event.data]
+        entries: list[str] = []
+        for raw in raw_entries:
+            entries.extend(self._decode_drop_entry(raw))
         items: list[MediaItem] = []
-        for raw in entries:
-            value = str(raw).strip()
-            if not value:
-                continue
+        for value in entries:
             if is_stream_uri(value):
                 from aurorax.services.ytdlp import is_youtube_url
                 if is_youtube_url(value) and self.settings.enable_ytdl:
@@ -1531,12 +1556,9 @@ class App(ctk.CTk):
                 else:
                     items.append(MediaItem.from_uri(value, title=value))
                 continue
-            path = Path(value)
+            path = Path(value).expanduser()
             if path.suffix.lower() in PLAYLIST_EXTS and path.is_file():
-                self._tasks.submit(
-                    lambda p=value: parse_m3u_file(p),
-                    self._on_drop_imported, self._on_drop_import_failed,
-                )
+                self._submit_dropped_playlist(path)
                 continue
             if path.suffix.lower() in MEDIA_EXTS or path.is_file():
                 items.append(MediaItem.from_path(path))
@@ -1544,14 +1566,39 @@ class App(ctk.CTk):
             self.playlist_panel.add_items(items)
             self._select_section("Playlist")
 
-    def _on_drop_imported(self, result) -> None:
+    def _submit_dropped_playlist(self, path: Path) -> None:
+        panel = getattr(self, "playlist_panel", None)
+        if panel is not None:
+            try:
+                panel.status_label.configure(text=f"Importing {path.name}…")
+            except tk.TclError:
+                pass
+        self.tasks.submit(
+            lambda p=path: parse_m3u_file(p),
+            lambda result, name=path.name: self._on_drop_imported(result, name),
+            lambda exc, name=path.name: self._on_drop_import_failed(exc, name),
+        )
+
+    def _on_drop_imported(self, result, source: str | None = None) -> None:
         if result.items:
-            self.playlist_panel.add_items(result.items)
+            self.playlist_panel.import_items(
+                result.items, skipped=getattr(result, "skipped_count", 0),
+            )
             self._select_section("Playlist")
         else:
+            try:
+                self.playlist_panel.status_label.configure(text="")
+            except tk.TclError:
+                pass
             dialogs.show_info(self, "Drop Playlist", "That playlist contained no playable entries.")
 
-    def _on_drop_import_failed(self, exc: Exception) -> None:
+    def _on_drop_import_failed(self, exc: Exception, source: str | None = None) -> None:
+        panel = getattr(self, "playlist_panel", None)
+        if panel is not None:
+            try:
+                panel.status_label.configure(text="")
+            except tk.TclError:
+                pass
         dialogs.show_error(self, "Drop Playlist", f"Could not read that playlist: {exc}")
 
     def _on_favorite_changed(self) -> None:

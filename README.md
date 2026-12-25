@@ -66,7 +66,9 @@ Screenshots use demo data.*
   and moves to the next item; completed files are never touched, and orphaned
   temporary files are cleaned up at startup.
 - **Drag & drop** media files, M3U playlists or stream URLs onto the window to
-  append them to the Playlist (powered by `tkdnd`, included in the requirements)
+  add them to the Playlist (powered by `tkdnd`, included in the requirements);
+  a Settings option chooses whether added/dropped playlists append to or
+  replace the current Playlist
 - A **TV** tab that loads a local M3U/M3U8 channel list (with logos and groups),
   remembers the file between runs, and shows a **Now / Next** EPG strip for the
   tuned channel; cached EPG guides are pruned at startup (older than 60 days or

@@ -286,7 +286,12 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
 - OS drag-and-drop uses `python-tkdnd`: `App._load_tkdnd()` loads the bundled
   extension into the existing CustomTkinter root, then `_register_drop_target()`
   registers `DND_Files` / `DND_Text` and binds `<<Drop:File>>` / `<<Drop:Text>>`
-  to `App._on_drop()`.
+  to `App._on_drop()`. `_on_drop()` decodes `file://` URIs, parses dropped
+  `.m3u`/`.m3u8` files through `App.tasks` / `parse_m3u_file()`, and imports
+  them via `PlaylistPanel.import_items()`. `Settings.playlist_import_mode`
+  (`"append"` default or `"replace"`) controls whether imported/dropped or
+  expanded playlists append to or replace the working Playlist; the Playlist
+  panel shows a status message and selects that tab on drop.
 - Cached EPG guides (`data/epg/*.epg`) are pruned on startup by
   `EpgService.prune_cache()` (older than 60 days or over 150 MB, with a 5-minute
   grace period), mirroring the logo cache policy; stale guides stay usable as an

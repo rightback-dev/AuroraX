@@ -22,6 +22,7 @@ def test_defaults():
     assert settings.enable_ytdl is False
     assert settings.show_audio_art is True
     assert settings.hardware_decoding is True
+    assert settings.playlist_import_mode == "append"
     assert settings.theme_mode == "dark"
     assert YT_QUALITIES == ("360p", "480p", "720p", "1080p", "best")
     assert (YT_LIMIT_MIN, YT_LIMIT_MAX) == (1, 100)
@@ -190,6 +191,13 @@ def test_repeat_mode_validation():
     for repeat in ("off", "all", "one"):
         assert Settings.from_dict({"repeat": repeat}).repeat == repeat
     assert Settings.from_dict({"repeat": "sometimes"}).repeat == "off"
+
+
+def test_playlist_import_mode_validation():
+    for mode in ("append", "replace"):
+        assert Settings.from_dict({"playlist_import_mode": mode}).playlist_import_mode == mode
+    for bad in ("overwrite", "", None, 1, True):
+        assert Settings.from_dict({"playlist_import_mode": bad}).playlist_import_mode == "append"
 
 
 def test_corrupt_settings_file_is_quarantined(tmp_path):

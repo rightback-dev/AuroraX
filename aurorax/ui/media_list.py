@@ -53,6 +53,7 @@ class MediaListView(ctk.CTkFrame):
         group_fraction: float = _GROUP_FRACTION,
         group_header: str = "GROUP / PATH",
         show_header_count: bool = True,
+        search_pady: tuple[int, int] = (8, 6),
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._on_activate = on_activate
@@ -107,7 +108,7 @@ class MediaListView(ctk.CTkFrame):
             # Avoid textvariable: CTkEntry only draws its placeholder when no
             # textvariable is attached, and the placeholder is read as "" by get().
             search_row = ctk.CTkFrame(self, fg_color="transparent")
-            search_row.grid(row=row, column=0, columnspan=2, sticky="ew", padx=(8, 8), pady=(8, 6))
+            search_row.grid(row=row, column=0, columnspan=2, sticky="ew", padx=(8, 8), pady=search_pady)
             search_row.grid_columnconfigure(0, weight=1)
             self.search_entry: ctk.CTkEntry | None = styled_entry(
                 search_row, placeholder_text=search_placeholder, height=34, font_size=12,

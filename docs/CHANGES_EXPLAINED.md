@@ -797,10 +797,17 @@ Both the **Playlist** tab and the **Favorites** tab can be reordered:
 
 You can drag media files, `.m3u`/`.m3u8` playlists, or stream/YouTube links
 from your file manager or browser straight onto the AuroraX window. The right
-card border lights up while you drag, and dropped items are appended to the
+card border lights up while you drag, and dropped items are added to the
 Playlist. This uses the small `python-tkdnd` library included in the
 requirements, so no extra setup is needed. The **Files**, **URL** and
 **Import** buttons in the Playlist still work the same way.
+
+When a playlist is imported, dropped or expanded, **Settings → Window &
+behaviour → When adding a playlist** decides whether it is **appended to**
+the current Playlist (the default) or **replaces** everything in it. Dropped
+media files and stream links still append. The Watch Later toolbar is laid out
+tightly against its search box, with status messages taking space only while
+something is shown.
 
 ## 4. Resume playback (local files and YouTube)
 
@@ -1193,3 +1200,20 @@ bookmark button (before Copy and Refresh). All act on the selected row(s):
   row group, and removes empty playlist folders after deletions; startup
   cleanup covers playlist subfolders while keeping `.incomplete/` partials for
   queued downloads that will resume.
+
+### 11.7 Reliable M3U drops, playlist append/replace setting and Watch Later spacing
+
+- **Dropping M3U/M3U8 files** now works end to end: the drop handler
+  submits the background `parse_m3u_file()` on `App.tasks` (it previously used
+  a non-existent `_tasks` attribute, so dropped playlists failed), decodes
+  `file://` URIs and percent-encoded paths, parses the playlist and loads its
+  entries into the Playlist tab with a status message.
+- **When adding a playlist** in Settings → Window & behaviour chooses between
+  **Append to playlist** (the default) and **Replace playlist**. The setting
+  applies when a playlist is imported through the Playlist tab, dropped onto
+  the app, or expanded from a YouTube/playlist link, so replacing swaps the
+  current Playlist items for the incoming playlist while ordinary files and
+  stream links still append.
+- **Watch Later spacing**: the status label is now hidden (grid-removed) when
+  empty and the panel's search row has no extra top padding, bringing the
+  toolbar buttons and search box together without changing other panels.

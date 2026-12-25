@@ -7,6 +7,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Drag-and-drop M3U playlists** now import reliably: dropping `.m3u`/`.m3u8`
+  files (including `file://` URIs with spaces or encoded characters) parses
+  them and loads their entries into the Playlist. A new Settings →
+  Window & behaviour → **When adding a playlist** option chooses whether
+  imported, dropped or expanded playlists are **appended to** or **replace**
+  the current Playlist (default: append).
 - **Search the currently playing track** from the YouTube tab: a music-note
   button beside the search box fills in the current radio, TV or audio song
   and runs the search. Live ICY/station metadata is used for both radio/audio
@@ -140,6 +146,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
 
 ### Fixed
+- **Dropping an M3U playlist** no longer fails with an internal attribute error
+  when the background parser is submitted; `file://` URIs with encoded spaces
+  are decoded before parsing. The **Watch Later** toolbar now sits closer to
+  its search box because the empty status row and search top padding no longer
+  leave a gap.
 - **Header, list and player logos no longer vanish** when the logo cache evicts
   an entry: widgets/canvas rows keep local references to their live
   `PhotoImage`, so LRU eviction and garbage collection can no longer blank the

@@ -166,13 +166,14 @@ class PlaylistPanel(ctk.CTkFrame):
         )
 
     def _on_youtube_loaded(self, result) -> None:
-        added = len(result.items)
-        first_new = len(self.list_view.items)
-        self._append(result.items)
+        replace = self._replace_playlist_on_import()
+        first_new = 0 if replace else len(self.list_view.items)
+        added = self.import_items(result.items, announce=False)
         if added == 1:
             self.status_label.configure(text=f"Added: {result.items[0].title}")
-        else:
-            self.status_label.configure(text=f"Added {added} videos from “{result.title}”. Type above to search them.")
+        elif added:
+            verb = f"Replaced the playlist with {added} videos" if replace else f"Added {added} videos"
+            self.status_label.configure(text=f"{verb} from “{result.title}”. Type above to search them.")
         if added and self.list_view.search_entry is not None and not self.list_view._search_query():
             self.list_view.reveal_index(first_new)
 
@@ -181,12 +182,34 @@ class PlaylistPanel(ctk.CTkFrame):
         message = str(exc) if isinstance(exc, YtDlpError) else f"Could not read that YouTube link: {exc}"
         dialogs.show_error(self, "YouTube Link", message)
 
+    def _replace_playlist_on_import(self) -> bool:
+        return getattr(self._settings, "playlist_import_mode", "append") == "replace"
+
+    def import_items(self, items, *, skipped: int = 0, announce: bool = True) -> int:
+        """Add a loaded playlist using the append/replace setting."""
+        incoming = list(items)
+        if not incoming:
+            if announce:
+                self.status_label.configure(text="That playlist contained no playable entries.")
+            return 0
+        replace = self._replace_playlist_on_import()
+        if replace:
+            self.list_view.set_items(incoming)
+        else:
+            self._append(incoming)
+        if announce:
+            noun = "entry" if len(incoming) == 1 else "entries"
+            if replace:
+                message = f"Replaced playlist with {len(incoming)} {noun}."
+            else:
+                message = f"Imported {len(incoming)} {noun}."
+            if skipped:
+                message += f" Skipped {skipped} (file not found)."
+            self.status_label.configure(text=message)
+        return len(incoming)
+
     def _on_imported(self, result) -> None:
-        self._append(result.items)
-        message = f"Imported {len(result.items)} entries."
-        if result.skipped_count:
-            message += f" Skipped {result.skipped_count} (file not found)."
-        self.status_label.configure(text=message)
+        self.import_items(result.items, skipped=result.skipped_count)
 
     def _on_import_failed(self, exc: Exception) -> None:
         message = str(exc) if isinstance(exc, FetchError) else f"Could not read that playlist: {exc}"

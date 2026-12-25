@@ -85,6 +85,7 @@ class WatchLaterPanel(ctk.CTkFrame):
             font=theme.font(10), height=18,
         )
         self.status_label.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 4))
+        self.status_label.grid_remove()
 
         # Row 2: back button + breadcrumb while browsing a saved playlist.
         self.back_row = ctk.CTkFrame(self, fg_color="transparent")
@@ -106,7 +107,7 @@ class WatchLaterPanel(ctk.CTkFrame):
         self.list_view = MediaListView(
             self, self._play_from, empty_text=_SAVED_EMPTY,
             search_placeholder="Search saved links…",
-            history=history, logos=logos,
+            history=history, logos=logos, search_pady=(0, 6),
         )
         self.list_view.grid(row=3, column=0, sticky="nsew")
         self._update_back_bar()
@@ -160,6 +161,10 @@ class WatchLaterPanel(ctk.CTkFrame):
     def _set_status(self, text: str) -> None:
         try:
             self.status_label.configure(text=text)
+            if text:
+                self.status_label.grid()
+            else:
+                self.status_label.grid_remove()
         except tk.TclError:
             pass
 

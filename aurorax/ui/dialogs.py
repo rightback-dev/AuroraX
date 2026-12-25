@@ -747,7 +747,20 @@ class SettingsDialog(_ModalDialog):
         self._toggle_row(
             card, 10, "Confirm before clearing playlist",
             "Ask before removing every item from the Playlist tab.",
-            self._clear_confirm_var, last=True,
+            self._clear_confirm_var,
+        )
+        self._playlist_import_labels = {
+            "Append to playlist": "append", "Replace playlist": "replace",
+        }
+        current_import_label = (
+            "Replace playlist"
+            if settings.playlist_import_mode == "replace" else "Append to playlist"
+        )
+        self._playlist_import_var = self._choice_row(
+            card, 12, "When adding a playlist",
+            "Importing, dropping or expanding a playlist: append it to the current Playlist, or replace everything in it.",
+            list(self._playlist_import_labels), current_import_label,
+            last=True, width=148,
         )
 
         # ------------------------------------------------------------- Downloads
@@ -939,6 +952,9 @@ class SettingsDialog(_ModalDialog):
             "enable_ytdl": bool(self._ytdl_var.get()),
             "confirm_exit": bool(self._confirm_var.get()),
             "confirm_clear_queue": bool(self._clear_confirm_var.get()),
+            "playlist_import_mode": self._playlist_import_labels.get(
+                self._playlist_import_var.get(), "append"
+            ),
             "scan_subfolders": bool(self._recursive_var.get()),
             "seek_step": self._seek_labels.get(self._seek_var.get(), 5),
             "seek_step_long": self._long_seek_labels.get(self._long_seek_var.get(), 10),

@@ -121,6 +121,92 @@ def test_tkdnd_drop_target_registered(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
+def test_drop_m3u_playlist_and_append_or_replace_setting(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import time
+    from types import SimpleNamespace
+
+    from aurorax.core.models import MediaItem
+    from aurorax.storage.m3u import parse_m3u_file
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        app.update()
+        song1 = tmp_path / "one.mp3"
+        song2 = tmp_path / "two.mp3"
+        song1.write_bytes(b"")
+        song2.write_bytes(b"")
+        m3u = tmp_path / "My Playlist.m3u"
+        m3u.write_text(
+            "#EXTM3U\n"
+            f"#EXTINF:-1,First Song\n{song1}\n"
+            f"#EXTINF:-1,Second Song\n{song2}\n",
+            encoding="utf-8",
+        )
+        playlist = app.playlist_panel
+        playlist.add_items([MediaItem.from_uri("https://example.com/existing", "Existing")])
+
+        def wait_for(predicate):
+            for _ in range(300):
+                app.tasks._poll()
+                app.update_idletasks()
+                if predicate():
+                    return True
+                time.sleep(0.005)
+            return predicate()
+
+        # Colons and spaces in file:// URIs are decoded before parsing the M3U.
+        app._on_drop(SimpleNamespace(data=m3u.as_uri()))
+        assert wait_for(lambda: len(playlist.list_view.items) == 3)
+        assert [item.title for item in playlist.list_view.items] == [
+            "Existing", "First Song", "Second Song",
+        ]
+        assert "Imported 2 entries." in playlist.status_label.cget("text")
+        assert app.tabs.get() == "Playlist"
+
+        # The Settings dialog exposes append (default) versus replace.
+        dlg = dialogs.SettingsDialog(app, settings=app.settings)
+        assert dlg._playlist_import_var.get() == "Append to playlist"
+        dlg._playlist_import_var.set("Replace playlist")
+        dlg._ok()
+        assert dlg.result["playlist_import_mode"] == "replace"
+        app._apply_settings_changes(dlg.result)
+        assert app.settings.playlist_import_mode == "replace"
+
+        # Importing through the Playlist panel also replaces the current list.
+        playlist._on_imported(parse_m3u_file(m3u))
+        assert [item.title for item in playlist.list_view.items] == [
+            "First Song", "Second Song",
+        ]
+        assert "Replaced playlist with 2 entries." in playlist.status_label.cget("text")
+
+        song3 = tmp_path / "three.mp3"
+        song3.write_bytes(b"")
+        other = tmp_path / "Other Playlist.m3u8"
+        other.write_text(f"#EXTM3U\n#EXTINF:-1,Third Song\n{song3}\n", encoding="utf-8")
+        app._on_drop(SimpleNamespace(data=f"{{{other}}}"))
+        assert wait_for(lambda: len(playlist.list_view.items) == 1)
+        assert [item.title for item in playlist.list_view.items] == ["Third Song"]
+        assert "Replaced playlist with 1 entry." in playlist.status_label.cget("text")
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_panels_restore_youtube_query_and_remove_one_recent(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")
@@ -2332,6 +2418,11 @@ def test_watch_later_opens_youtube_playlist_and_plays_selected_video(tmp_path, m
         app.update()
         watch.refresh()
         assert [item.uri for item in watch.list_view.items] == [playlist.uri]
+        assert not watch.status_label.winfo_ismapped()
+        toolbar = watch.btn_remove.master
+        toolbar_bottom = toolbar.winfo_rooty() + toolbar.winfo_height()
+        search_top = watch.list_view.search_entry.winfo_rooty()
+        assert 0 <= search_top - toolbar_bottom <= 14
 
         def wait_for(predicate):
             for _ in range(300):
