@@ -60,6 +60,7 @@ class YouTubePanel(ctk.CTkFrame):
         on_download=None,
         on_download_playlists=None,
         on_save_later=None,
+        on_settings_changed=None,
         icons: dict | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
@@ -74,6 +75,7 @@ class YouTubePanel(ctk.CTkFrame):
         self._on_download = on_download
         self._on_download_playlists = on_download_playlists
         self._on_save_later = on_save_later
+        self._on_settings_changed = on_settings_changed
         self._icons = icons or get_icons()
         self._mode = settings.youtube_search_mode if settings.youtube_search_mode in _MODE_BY_LABEL.values() else "videos"
         self._limit = self._clamp_limit(getattr(settings, "youtube_limit", 20))
@@ -104,10 +106,14 @@ class YouTubePanel(ctk.CTkFrame):
         self.search_entry.bind("<KP_Enter>", lambda _e: self._search())
         self.search_entry.bind("<Escape>", self._on_escape)
         restored_query = ""
+        cleared_stale_query = False
         if getattr(settings, "youtube_remember_query", True):
             restored_query = str(getattr(settings, "youtube_last_query", "") or "").strip()
-        elif getattr(settings, "youtube_last_query", ""):
-            settings.youtube_last_query = ""
+        else:
+            restored_query = ""
+            if getattr(settings, "youtube_last_query", ""):
+                settings.youtube_last_query = ""
+                cleared_stale_query = True
         if restored_query:
             self.search_entry.insert(0, restored_query)
         self.btn_search = tool_button(
@@ -323,8 +329,14 @@ class YouTubePanel(ctk.CTkFrame):
             self._set_status(self._default_status())
         controller.subscribe(self._sync_playing_row)
         self.bind("<Destroy>", self._on_destroy, add="+")
+        if cleared_stale_query:
+            self._settings_changed()
 
     # ------------------------------------------------------------- public API
+    def _settings_changed(self) -> None:
+        if callable(self._on_settings_changed):
+            self._on_settings_changed()
+
     def focus_search(self) -> None:
         self.search_entry.focus_set()
         self.search_entry.icursor("end")
@@ -333,8 +345,12 @@ class YouTubePanel(ctk.CTkFrame):
         """Adopt defaults changed in Settings (category, limit and quality)."""
         if settings is not None:
             self._settings = settings
-        if not getattr(self._settings, "youtube_remember_query", True):
+        if (
+            not getattr(self._settings, "youtube_remember_query", True)
+            and self._settings.youtube_last_query
+        ):
             self._settings.youtube_last_query = ""
+            self._settings_changed()
         mode = self._settings.youtube_search_mode
         if mode in _MODE_BY_LABEL.values() and mode != self._mode:
             self._apply_mode(mode, persist=False)
@@ -521,7 +537,9 @@ class YouTubePanel(ctk.CTkFrame):
     def _clear(self) -> None:
         self._search_seq += 1  # ignore any in-flight search result
         self._clear_search_entry()
-        self._settings.youtube_last_query = ""
+        if self._settings.youtube_last_query:
+            self._settings.youtube_last_query = ""
+            self._settings_changed()
         self._current_playlist = None
         self._view = "results"
         self._update_back_bar()
@@ -556,7 +574,9 @@ class YouTubePanel(ctk.CTkFrame):
 
     def _apply_limit(self, value: int) -> None:
         limit = self._clamp_limit(value)
-        self._settings.youtube_limit = limit
+        if limit != self._settings.youtube_limit:
+            self._settings.youtube_limit = limit
+            self._settings_changed()
         if limit == self._limit:
             self._set_limit_text(limit)
             return
@@ -585,6 +605,7 @@ class YouTubePanel(ctk.CTkFrame):
             return
         self._c.set_ytdl_quality(quality)
         self._settings.youtube_quality = quality
+        self._settings_changed()
         self._quality = quality
         self._set_status(f"Video quality set to {value}.")
 
@@ -599,6 +620,7 @@ class YouTubePanel(ctk.CTkFrame):
         self._mode = mode
         if persist:
             self._settings.youtube_search_mode = mode
+            self._settings_changed()
         try:
             self.mode_switch.set(_LABEL_BY_MODE[mode])
         except tk.TclError:
@@ -691,10 +713,12 @@ class YouTubePanel(ctk.CTkFrame):
             self._set_status("Type something to search for, or paste a YouTube link.")
             self.search_entry.focus_set()
             return
-        if getattr(self._settings, "youtube_remember_query", True):
-            self._settings.youtube_last_query = query[:200]
-        else:
-            self._settings.youtube_last_query = ""
+        remembered = (
+            query[:200] if getattr(self._settings, "youtube_remember_query", True) else ""
+        )
+        if remembered != self._settings.youtube_last_query:
+            self._settings.youtube_last_query = remembered
+            self._settings_changed()
         if is_youtube_url(query):
             if is_youtube_playlist_url(query) and self._mode == "playlists":
                 item = MediaItem.from_uri(query, title="YouTube playlist")
@@ -892,7 +916,9 @@ class YouTubePanel(ctk.CTkFrame):
             self._update_mode_controls()
         if clear_query:
             self._clear_search_entry()
-            self._settings.youtube_last_query = ""
+            if self._settings.youtube_last_query:
+                self._settings.youtube_last_query = ""
+                self._settings_changed()
         self._view = "saved"
         self._current_playlist = None
         self._update_back_bar()

@@ -348,6 +348,46 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   Settings/URL dialog entries therefore check `get()` before `delete()`, so the
   TV tab placeholders survive the initial background `_load()`/`_reset_filters()`.
 
+## Playlist persistence and YouTube playback reliability
+
+- The working Playlist is saved by `App._save_playlist_state()` through
+  `storage/playlist_state.py`. `MediaListView` accepts `on_items_changed` and
+  calls it after `set_items()`; `PlaylistPanel._items_changed()` forwards to
+  `App._save_playlist_state()`, so additions, imports, clears, removals,
+  reorders, drops and panel adds persist immediately rather than only in
+  `App._on_close()`. `App._restore_playlist()` guards its startup `set_items`
+  with `_restoring_playlist` to avoid a restore-triggered rewrite. The save
+  only records `current_uri`/position when the controller's current item is
+  actually in the working Playlist, only preserves a saved resume point when
+  the current URI matches it, and restore only applies the saved position to a
+  matching item.
+- `YouTubePanel` receives `on_settings_changed` from `App` (wired to
+  `_settings_store.save()`). Search, clear, category/mode, quality and result
+  limit changes save immediately; when `youtube_remember_query` is off, any
+  stale saved query is cleared and persisted (including when a lazily built
+  panel first opens).
+- YouTube extraction in `services/ytdlp.py` pins one player client per yt-dlp
+  invocation (`YOUTUBE_PLAYER_CLIENTS = ("visionos", "android_vr",
+  "web_safari", "web")`; primary `visionos`) through `youtube_ytdl_args()` /
+  `youtube_extractor_args()` and `_youtube_command()`. Search, expansion,
+  playlist counts and stream resolution use a single client so video and
+  audio formats cannot be mixed across clients; `resolve_youtube_stream()`
+  walks the ordered clients inside one shared timeout (minimum fallback budget
+  `YOUTUBE_MIN_FALLBACK_SECONDS`) and requests `--dump-single-json`.
+  Downloads intentionally pass `visionos,android_vr` together because yt-dlp
+  merges downloads rather than assembling an mpv EDL. `MpvEngine` passes
+  `ytdl_raw_options=youtube_ytdl_raw_options()` so mpv's yt-dlp hook uses the
+  same primary single client.
+- `PlayerController` keeps a bounded one-shot retry for eligible YouTube
+  playback errors. On an mpv error for a YouTube item with yt-dlp enabled (and
+  after the prefetched-stream fallback has been consumed), it starts one
+  background `resolve_youtube_stream()` attempt, tracks it with a generation
+  and in-flight URI, delivers the result through a `SimpleQueue` drained in
+  `pump()`, and loads the fresh stream with `engine.load_resolved()`. Stop,
+  track change, shutdown, retry exhaustion or a stale generation discard the
+  result; a failed fresh resolution produces the normal stopped error state so
+  the UI offers Retry / Next rather than skipping dead links.
+
 ## Extending
 
 - **Another catalogue tab** (e.g. Podcasts): add a pure service returning

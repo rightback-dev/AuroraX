@@ -18,7 +18,13 @@ from pathlib import Path
 from typing import Callable
 
 from aurorax.config import MEDIA_EXTS
-from aurorax.services.ytdlp import YtDlpError, normalize_youtube_quality, ytdlp_executable
+from aurorax.services.ytdlp import (
+    YOUTUBE_DOWNLOAD_CLIENTS,
+    YtDlpError,
+    normalize_youtube_quality,
+    youtube_ytdl_args,
+    ytdlp_executable,
+)
 
 log = logging.getLogger(__name__)
 
@@ -444,6 +450,7 @@ def build_download_command(
         "--continue",
         "--newline",
         "--no-warnings",
+        *youtube_ytdl_args(",".join(YOUTUBE_DOWNLOAD_CLIENTS)),
         "--progress",
         "--progress-delta", "1",
         "--print", "after_move:filepath",

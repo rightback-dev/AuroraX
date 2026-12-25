@@ -199,15 +199,6 @@ def _arrow_icon(direction: str, px: int = 256) -> Image.Image:
     return img
 
 
-def _import_icon(px: int = 256) -> Image.Image:
-    img = _blank(px)
-    d = ImageDraw.Draw(img)
-    d.line([(50, 148), (50, 198), (206, 198), (206, 148)], fill=_BLACK, width=16, joint="curve")
-    d.line([(128, 46), (128, 160)], fill=_BLACK, width=18)
-    d.line([(86, 118), (128, 160), (170, 118)], fill=_BLACK, width=18, joint="curve")
-    return img
-
-
 def _save_icon(px: int = 256) -> Image.Image:
     img = _blank(px)
     d = ImageDraw.Draw(img)
@@ -267,10 +258,9 @@ def _download_icon(px: int = 256) -> Image.Image:
     """Down arrow into a tray — download the selected item(s)."""
     img = _blank(px)
     d = ImageDraw.Draw(img)
-    d.line([(128, 42), (128, 162)], fill=_BLACK, width=20)
-    d.line([(78, 112), (128, 162), (178, 112)], fill=_BLACK, width=20, joint="curve")
-    d.line([(46, 188), (46, 218), (210, 218), (210, 188)],
-           fill=_BLACK, width=20, joint="curve")
+    d.line([(50, 148), (50, 198), (206, 198), (206, 148)], fill=_BLACK, width=16, joint="curve")
+    d.line([(128, 46), (128, 160)], fill=_BLACK, width=18)
+    d.line([(86, 118), (128, 160), (170, 118)], fill=_BLACK, width=18, joint="curve")
     return img
 
 
@@ -358,7 +348,7 @@ _GLYPHS = {
     "up": lambda: _arrow_icon("up"),
     "down": lambda: _arrow_icon("down"),
     "back": lambda: _arrow_icon("left"),
-    "import": _import_icon,
+    "import": _playlist_icon,
     "save": _save_icon,
     "remove": _remove_icon,
     "trash": _trash_icon,

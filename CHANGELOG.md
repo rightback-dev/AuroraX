@@ -140,6 +140,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   lag and no separate popup; closing uses the window's own `×`.
 
 ### Changed
+- **Playlist toolbar icons**: **Download all** now uses the tray-and-arrow
+  download glyph, Playlist **Import** uses a distinct playlist-style glyph,
+  and the **Downloads** navigation entry uses the download glyph. **Download
+  all** also has a clear gap from the favorite star button.
 - Mini-player mode now opens centered on the screen, and restores the saved
   full-window geometry on exit.
 - YouTube controls reflowed into compact rows: the wider
@@ -151,6 +155,25 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
 
 ### Fixed
+- **Playlist edits and YouTube search settings survive an abrupt restart**:
+  every intended working-Playlist change (add, import, clear, remove, reorder,
+  drag, add from panels) is written immediately instead of waiting for a clean
+  window close, and YouTube search mode, query, result count and quality are
+  saved as soon as they change. Startup restore is guarded so restoring the
+  saved Playlist does not rewrite it, a saved resume position is only applied
+  to its matching item, and the Playlist snapshot only records the current item
+  when it actually belongs to the working Playlist. Turning off **Remember
+  last search** clears and persists the stale query immediately.
+- **YouTube playback errors no longer stop playback after a bot check or
+  unusable format**: yt-dlp lookups now pin one YouTube player client per
+  extraction (falling back through other clients within a shared deadline)
+  instead of mixing formats from several clients, and mpv receives the same
+  single client through `ytdl-raw-options`. Downloads use the reliable clients
+  together so yt-dlp can merge/fallback them. If mpv's own hook still fails
+  on a YouTube item (e.g. *Sign in to confirm you're not a bot*, EDL open
+  failure, unsupported file format or no streams selected), the controller
+  resolves one fresh direct stream on a background thread and retries once
+  before showing the normal Retry / Next error state.
 - **Dropping an M3U playlist** no longer fails with an internal attribute error
   when the background parser is submitted; `file://` URIs with encoded spaces
   are decoded before parsing. The **Watch Later** toolbar now sits closer to

@@ -48,6 +48,10 @@ def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
     assert "--merge-output-format" in cmd
     assert "--no-progress" not in cmd
     assert "--progress" in cmd
+    assert cmd[cmd.index("--extractor-args") + 1] == (
+        "youtube:player_client=visionos,android_vr"
+    )
+    assert cmd.count("--extractor-args") == 1
     audio_cmd = build_download_command(
         "https://youtu.be/abc123", "/tmp/AuroraX", "720p", kind="audio_only",
     )

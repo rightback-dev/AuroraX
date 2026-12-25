@@ -48,6 +48,7 @@ class MediaListView(ctk.CTkFrame):
         favorite_source: Callable[[], set[str]] | None = None,
         on_toggle_favorite: Callable[[MediaItem, bool], None] | None = None,
         on_reorder: Callable[[int, int], None] | None = None,
+        on_items_changed: Callable[[], None] | None = None,
         progress_source: Callable[[str], tuple[float, float] | None] | None = None,
         group_min_x: int = _MIN_GROUP_X,
         group_fraction: float = _GROUP_FRACTION,
@@ -62,6 +63,7 @@ class MediaListView(ctk.CTkFrame):
         self._favorite_source = favorite_source
         self._on_toggle_favorite = on_toggle_favorite
         self._on_reorder = on_reorder
+        self._on_items_changed = on_items_changed
         self._progress_source = progress_source
         self._drag_origin: tuple[int, int, int] | None = None  # (item index, start x, start y)
         self._drag_droprow: int | None = None
@@ -217,6 +219,8 @@ class MediaListView(ctk.CTkFrame):
             else (min(self._selected_set) if self._selected_set else None)
         )
         self._rebuild_rows()
+        if callable(self._on_items_changed):
+            self._on_items_changed()
 
     def set_empty_text(self, text: str) -> None:
         """Change the empty-list message for the current panel view."""

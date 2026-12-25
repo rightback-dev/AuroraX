@@ -19,7 +19,14 @@ from typing import Callable, Sequence
 
 from aurorax.core.formatting import format_time
 from aurorax.core.metadata import clean_stream_title
-from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus, RepeatMode, is_resumable
+from aurorax.core.models import (
+    MediaItem,
+    MediaKind,
+    PlaybackStatus,
+    RepeatMode,
+    ResolvedStream,
+    is_resumable,
+)
 from aurorax.core.play_queue import PlayQueue
 from aurorax.engine.base import EngineEventType, MediaEngine
 from aurorax.services.now_playing import NowPlaying, NowPlayingService
@@ -27,6 +34,7 @@ from aurorax.services.ytdlp import (
     StreamPrefetcher,
     is_youtube_url,
     normalize_youtube_quality,
+    resolve_youtube_stream,
 )
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.settings import Settings
@@ -79,6 +87,10 @@ class PlayerController:
         self._error: str | None = None
         self._error_streak = 0
         self._using_prefetched = False
+        self._youtube_retry_attempted = False
+        self._retry_generation = 0
+        self._retry_inflight_uri: str | None = None
+        self._retry_results: "SimpleQueue[tuple[int, str, ResolvedStream | None, str]]" = SimpleQueue()
         self._sleep_deadline: float | None = None
         self._sleep_shown: int | None = None
 
@@ -228,6 +240,8 @@ class PlayerController:
         self._resumed_at = None
         self._error = None
         self._stream_title = ""
+        self._retry_generation += 1
+        self._retry_inflight_uri = None
         self._reset_now_playing()
         self._set_status(PlaybackStatus.STOPPED)
 
@@ -362,6 +376,8 @@ class PlayerController:
         if enabled:
             self._prefetch_next()
         else:
+            self._retry_generation += 1
+            self._retry_inflight_uri = None
             self._prefetch.clear()
         self._notify()
 
@@ -402,12 +418,15 @@ class PlayerController:
                 self._on_track_ended()
             elif event.type is EngineEventType.ERROR:
                 self._on_error(event.message)
+        self._drain_youtube_retry()
         self._sync_stream_title()
         self._drain_now_playing()
         self._maybe_request_now_playing()
 
     def shutdown(self) -> None:
         self._shutdown = True
+        self._retry_generation += 1
+        self._retry_inflight_uri = None
         self._maybe_save_position(force=True)
         self._reset_now_playing()
         self.cancel_sleep_timer()
@@ -570,6 +589,9 @@ class PlayerController:
         self._error = None
         self._stream_title = ""
         self._resumed_at = None
+        self._youtube_retry_attempted = False
+        self._retry_generation += 1
+        self._retry_inflight_uri = None
         self._reset_now_playing()
         if self._pending_resume is None:  # preserve an explicit resume (e.g. quality reload)
             if self._resume_uri == item.uri:
@@ -613,6 +635,8 @@ class PlayerController:
             # mpv's yt-dlp hook resolves a fresh URL for the same item instead
             # of stopping playback and showing an error dialog.
             self._using_prefetched = False
+            # That prefetched attempt already used our direct-resolution retry.
+            self._youtube_retry_attempted = True
             self._prefetch.invalidate(item.uri)
             log.info("prefetched stream failed for %s; retrying with fresh lookup", item.title)
             self._error = None
@@ -620,6 +644,23 @@ class PlayerController:
             self._reset_now_playing()
             self._audio_only = item.kind is MediaKind.AUDIO
             self._engine.load(item)
+            self._set_status(PlaybackStatus.PLAYING)
+            return
+        if (
+            item is not None
+            and not self._youtube_retry_attempted
+            and self._can_prefetch(item)
+        ):
+            # mpv's yt-dlp hook is a single shot with one YouTube client. If it
+            # hits a bot-check or a transient format/CDN failure, resolve a
+            # fresh direct stream on a worker thread (with client fallback)
+            # and load that instead of stopping playback.
+            self._youtube_retry_attempted = True
+            self._error = None
+            self._stream_title = ""
+            self._reset_now_playing()
+            self._prefetch.invalidate(item.uri)
+            self._begin_youtube_retry(item)
             self._set_status(PlaybackStatus.PLAYING)
             return
         title = item.title if item is not None else "media"
@@ -634,6 +675,64 @@ class PlayerController:
         # Don't silently scroll through a playlist of dead links: stop and let
         # the UI offer an explicit Retry / Next choice.
         self._set_status(PlaybackStatus.STOPPED)
+
+    def _begin_youtube_retry(self, item: MediaItem) -> None:
+        self._retry_generation += 1
+        generation = self._retry_generation
+        self._retry_inflight_uri = item.uri
+        quality = normalize_youtube_quality(getattr(self._settings, "youtube_quality", None))
+        log.info("YouTube playback failed for %s; resolving a fresh stream URL", item.title)
+
+        def worker() -> None:
+            stream: ResolvedStream | None = None
+            error = ""
+            try:
+                stream = resolve_youtube_stream(
+                    item.uri, quality=quality, timeout=25.0,
+                )
+            except Exception as exc:  # noqa: BLE001 - delivered to UI via pump()
+                error = str(exc) or exc.__class__.__name__
+            self._retry_results.put((generation, item.uri, stream, error))
+
+        threading.Thread(
+            target=worker, name="aurorax-youtube-retry", daemon=True,
+        ).start()
+
+    def _drain_youtube_retry(self) -> None:
+        while True:
+            try:
+                generation, uri, stream, error = self._retry_results.get_nowait()
+            except Empty:
+                return
+            if generation != self._retry_generation or uri != self._retry_inflight_uri:
+                continue
+            self._retry_inflight_uri = None
+            item = self.queue.current
+            if (
+                item is None
+                or item.uri != uri
+                or self._status is PlaybackStatus.STOPPED
+                or self._error is not None
+            ):
+                continue
+            if stream is None:
+                self._error = (
+                    f"Can't play '{item.title}': "
+                    f"{error or 'Could not resolve a YouTube stream.'}"
+                )
+                self._stream_title = ""
+                self._reset_now_playing()
+                log.warning(self._error)
+                self._prefetch.invalidate(item.uri)
+                self._set_status(PlaybackStatus.STOPPED)
+                continue
+            log.info("retrying %s with a freshly resolved YouTube stream", item.title)
+            self._stream_title = ""
+            self._reset_now_playing()
+            self._audio_only = item.kind is MediaKind.AUDIO
+            self._using_prefetched = False
+            self._engine.load_resolved(item, stream)
+            self._set_status(PlaybackStatus.PLAYING)
 
     def _record_history(self, item: MediaItem) -> None:
         if self._history is None:

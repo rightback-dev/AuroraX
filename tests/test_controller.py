@@ -15,6 +15,7 @@ from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus, RepeatMode
 from aurorax.engine.base import EngineEvent, EngineEventType
 from aurorax.services.controller import PlayerController
 from aurorax.services.now_playing import NowPlaying
+from aurorax.services.ytdlp import YtDlpError
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.settings import Settings
 
@@ -429,6 +430,104 @@ def test_prefetched_stream_falls_back_once_then_stops(make_controller):
     assert controller.status is PlaybackStatus.STOPPED
     assert controller.last_error == f"Can't play '{item.title}': 403 Forbidden"
     assert len(engine.loads) == 1
+
+
+def test_youtube_error_retries_with_fresh_direct_stream_once(make_controller, monkeypatch):
+    settings = Settings(enable_ytdl=True, youtube_quality="480p")
+    item = youtube_items(1)[0]
+    stream = ResolvedStream(
+        video_url="https://media.example/fresh", expires_at=time.time() + 3600,
+    )
+    calls = []
+
+    def fake_resolve(uri, *, timeout=25.0, quality=None):
+        calls.append((uri, quality, timeout))
+        return stream
+
+    monkeypatch.setattr(
+        "aurorax.services.controller.resolve_youtube_stream", fake_resolve,
+    )
+    controller, engine, prefetch = make_controller(settings)
+    controller.play_items([item])
+    assert engine.loads == [item]
+    assert engine.resolved_loads == []
+
+    engine.queue(EngineEventType.ERROR, "[youtube] Sign in to confirm you're not a bot")
+    controller.pump()
+    assert _pump_until(controller, lambda: bool(engine.resolved_loads))
+    assert calls == [(item.uri, "480p", 25.0)]
+    assert engine.loads == [item]
+    assert engine.resolved_loads == [(item, stream)]
+    assert controller.status is PlaybackStatus.PLAYING
+    assert controller.last_error is None
+    assert prefetch.invalidated == [item.uri]
+
+    # A failure of the freshly resolved stream is not retried a second time.
+    engine.queue(EngineEventType.ERROR, "403 Forbidden")
+    controller.pump()
+    assert controller.status is PlaybackStatus.STOPPED
+    assert controller.last_error == f"Can't play '{item.title}': 403 Forbidden"
+    assert len(calls) == 1
+    assert len(engine.resolved_loads) == 1
+
+
+def test_youtube_error_stops_when_direct_retry_fails(make_controller, monkeypatch):
+    settings = Settings(enable_ytdl=True)
+    item = youtube_items(1)[0]
+    calls = []
+
+    def fake_resolve(uri, *, timeout=25.0, quality=None):
+        calls.append((uri, quality, timeout))
+        raise YtDlpError("Requested format is not available.")
+
+    monkeypatch.setattr(
+        "aurorax.services.controller.resolve_youtube_stream", fake_resolve,
+    )
+    controller, engine, prefetch = make_controller(settings)
+    controller.play_items([item])
+    engine.queue(EngineEventType.ERROR, "No video or audio streams selected.")
+    controller.pump()
+    assert _pump_until(controller, lambda: controller.last_error is not None)
+    assert controller.status is PlaybackStatus.STOPPED
+    assert controller.last_error == (
+        f"Can't play '{item.title}': Requested format is not available."
+    )
+    assert calls == [(item.uri, "720p", 25.0)]
+    assert engine.resolved_loads == []
+    # Invalidated when the mpv-hook error starts the retry and again when the
+    # fresh resolution fails, so a later Retry/Play never reuses a stale URL.
+    assert prefetch.invalidated == [item.uri, item.uri]
+
+
+def test_youtube_retry_result_is_ignored_after_stop(make_controller, monkeypatch):
+    settings = Settings(enable_ytdl=True)
+    item = youtube_items(1)[0]
+    started = threading.Event()
+    release = threading.Event()
+    stream = ResolvedStream(
+        video_url="https://media.example/fresh", expires_at=time.time() + 3600,
+    )
+
+    def fake_resolve(uri, *, timeout=25.0, quality=None):
+        started.set()
+        assert release.wait(2.0)
+        return stream
+
+    monkeypatch.setattr(
+        "aurorax.services.controller.resolve_youtube_stream", fake_resolve,
+    )
+    controller, engine, _prefetch = make_controller(settings)
+    controller.play_items([item])
+    engine.queue(EngineEventType.ERROR, "403 Forbidden")
+    controller.pump()
+    assert started.wait(1.0)
+    controller.stop()
+    release.set()
+    for _ in range(20):
+        controller.pump()
+        time.sleep(0.01)
+    assert controller.status is PlaybackStatus.STOPPED
+    assert engine.resolved_loads == []
 
 
 def test_prefetch_next_youtube_item_on_loaded(make_controller):

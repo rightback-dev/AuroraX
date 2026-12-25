@@ -400,10 +400,12 @@ class App(ctk.CTk):
         # in their constructors, so creating them lazily on first click keeps
         # the app responsive and memory-light on slow, 4 GB machines.
         self._panels: dict[str, ctk.CTkFrame] = {}
+        self._restoring_playlist = False
         self.playlist_panel = PlaylistPanel(
             self._tab_frames["Playlist"], self.controller, self.settings,
             self.tasks, self.history, self.logos, icons=icons,
             on_download_all=self._download_playlist_items,
+            on_items_changed=self._save_playlist_state,
         )
         self.playlist_panel.grid(row=0, column=0, sticky="nsew")
         self._wire_list_view(self.playlist_panel)
@@ -416,14 +418,22 @@ class App(ctk.CTk):
         state = load_playlist(self._playlist_state_path)
         if not state.items:
             return
-        self.playlist_panel.list_view.set_items(state.items)
+        self._restoring_playlist = True
+        try:
+            self.playlist_panel.list_view.set_items(state.items)
+        finally:
+            self._restoring_playlist = False
         start = next(
             (index for index, item in enumerate(state.items) if item.uri == state.current_uri),
             0,
         )
         self.controller.queue.load(state.items, start=start)
         current = state.items[start]
-        if not current.is_stream and state.position > 1.0:
+        if (
+            state.current_uri == current.uri
+            and not current.is_stream
+            and state.position > 1.0
+        ):
             self.controller.set_resume(current.uri, state.position)
 
     def _on_root_configure(self, event) -> None:
@@ -502,7 +512,8 @@ class App(ctk.CTk):
                 on_saved_changed=self._refresh_watch_later,
                 on_download=self._download_items,
                 on_download_playlists=self._download_playlists,
-                on_save_later=self._save_for_later, icons=icons,
+                on_save_later=self._save_for_later,
+                on_settings_changed=lambda: self._settings_store.save(), icons=icons,
             )
             self.youtube_panel = panel
         else:
@@ -1895,22 +1906,23 @@ class App(ctk.CTk):
             self._pump_id = None
 
     def _save_playlist_state(self) -> None:
+        if getattr(self, "_restoring_playlist", False):
+            return
+        items = self.playlist_panel.list_view.items
+        uris = {item.uri for item in items}
         current = self.controller.current
+        in_playlist = current is not None and current.uri in uris
         saved = load_playlist(self._playlist_state_path)
-        if (
-            current is not None
-            and not current.is_stream
-            and self.controller.status is not PlaybackStatus.STOPPED
-        ):
+        if in_playlist and not current.is_stream and self.controller.status is not PlaybackStatus.STOPPED:
             position = self.controller.position
-        elif current is not None and current.uri == saved.current_uri:
+        elif in_playlist and current.uri == saved.current_uri:
             position = saved.position  # keep the resume point while stopped
         else:
             position = 0.0
         save_playlist(
             self._playlist_state_path,
-            self.playlist_panel.list_view.items,
-            current.uri if current is not None else "",
+            items,
+            current.uri if in_playlist else "",
             position,
         )
 

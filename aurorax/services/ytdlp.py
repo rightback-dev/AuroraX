@@ -56,6 +56,41 @@ def ytdl_format_for_quality(quality: str | None = None) -> str:
     )
 
 
+# YouTube increasingly answers yt-dlp's default web clients with a sign-in
+# / "not a bot" check. These clients still hand out direct stream URLs without
+# an account. Try them one at a time: putting several in one extraction makes
+# yt-dlp collect formats from all of them, which can yield split video/audio
+# tracks from different clients that mpv's EDL player later fails to open.
+YOUTUBE_PLAYER_CLIENTS = ("visionos", "android_vr", "web_safari", "web")
+# Downloads can safely use both reliable clients together (yt-dlp merges their
+# results and downloads rather than assembling an EDL), giving it a built-in
+# fallback if one client is temporarily checked.
+YOUTUBE_DOWNLOAD_CLIENTS = ("visionos", "android_vr")
+YOUTUBE_MIN_FALLBACK_SECONDS = 4.0
+
+
+def youtube_extractor_args(client: str | None = None) -> str:
+    """yt-dlp ``--extractor-args`` value selecting one YouTube player client."""
+    return f"youtube:player_client={client or YOUTUBE_PLAYER_CLIENTS[0]}"
+
+
+def youtube_ytdl_args(client: str | None = None) -> list[str]:
+    """yt-dlp command arguments pinning the requested YouTube player client."""
+    return ["--extractor-args", youtube_extractor_args(client)]
+
+
+def youtube_ytdl_raw_options(client: str | None = None) -> str:
+    """mpv ``ytdl-raw-options`` value for the same YouTube client."""
+    return f'extractor-args="{youtube_extractor_args(client)}"'
+
+
+def _youtube_command(
+    base: list[str], client: str, options: list[str], target: str,
+) -> list[str]:
+    """Build a yt-dlp command with YouTube client args before the target URL."""
+    return [*base, *options, *youtube_ytdl_args(client), target]
+
+
 YTDL_FORMAT = ytdl_format_for_quality(YT_QUALITY_DEFAULT)
 _CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
 # Running yt-dlp at a lower CPU priority keeps mpv's audio thread fed when the
@@ -323,17 +358,20 @@ def expand_youtube(url: str, *, timeout: float = 40.0) -> YouTubeResult:
             "yt-dlp was not found. Install yt-dlp (and turn it on in Settings) "
             "to play YouTube links."
         )
-    command = [
-        *base,
-        "--flat-playlist",
-        "--dump-single-json",
-        "--no-warnings",
-        "--ignore-errors",
-        "--skip-download",
-        "--no-progress",
-        "--socket-timeout", "15",
+    command = _youtube_command(
+        base,
+        YOUTUBE_PLAYER_CLIENTS[0],
+        [
+            "--flat-playlist",
+            "--dump-single-json",
+            "--no-warnings",
+            "--ignore-errors",
+            "--skip-download",
+            "--no-progress",
+            "--socket-timeout", "15",
+        ],
         url.strip(),
-    ]
+    )
     stdout, stderr = _run_ytdlp(command, timeout)
     payload = _parse_json_payload(stdout, stderr, "yt-dlp returned no playlist data.")
 
@@ -393,7 +431,6 @@ def search_youtube(
         )
     limit = max(1, min(_SEARCH_LIMIT_MAX, int(limit)))
     common = [
-        *base,
         "--flat-playlist",
         "--dump-single-json",
         "--no-warnings",
@@ -404,9 +441,9 @@ def search_youtube(
     ]
     if mode == "music":
         target = "https://music.youtube.com/search?q=" + quote_plus(query)
-        command = [*common, target]
     else:
-        command = [*common, f"ytsearch{limit}:{query}"]
+        target = f"ytsearch{limit}:{query}"
+    command = _youtube_command(base, YOUTUBE_PLAYER_CLIENTS[0], common, target)
     stdout, stderr = _run_ytdlp(command, timeout)
     payload = _parse_json_payload(stdout, stderr, "YouTube returned no search data.")
 
@@ -483,18 +520,21 @@ def _coerce_count(value) -> int | None:
 
 def _fetch_playlist_count(uri: str, base: list[str], timeout: float) -> int | None:
     """Best-effort playlist length lookup for one search result."""
-    command = [
-        *base,
-        "--flat-playlist",
-        "--playlist-end", "1",
-        "--dump-single-json",
-        "--no-warnings",
-        "--ignore-errors",
-        "--skip-download",
-        "--no-progress",
-        "--socket-timeout", "10",
+    command = _youtube_command(
+        base,
+        YOUTUBE_PLAYER_CLIENTS[0],
+        [
+            "--flat-playlist",
+            "--playlist-end", "1",
+            "--dump-single-json",
+            "--no-warnings",
+            "--ignore-errors",
+            "--skip-download",
+            "--no-progress",
+            "--socket-timeout", "10",
+        ],
         uri,
-    ]
+    )
     try:
         stdout, stderr = _run_ytdlp(command, min(max(timeout, 5.0), 15.0))
         payload = _parse_json_payload(stdout, stderr, "")
@@ -530,18 +570,21 @@ def search_youtube_playlists(
         "search_query": query,
         "sp": "EgIQAw%3D%3D",  # YouTube search filter: Playlists
     })
-    command = [
-        *base,
-        "--flat-playlist",
-        "--dump-single-json",
-        "--no-warnings",
-        "--ignore-errors",
-        "--skip-download",
-        "--no-progress",
-        "--socket-timeout", "15",
-        "--playlist-end", str(limit),
+    command = _youtube_command(
+        base,
+        YOUTUBE_PLAYER_CLIENTS[0],
+        [
+            "--flat-playlist",
+            "--dump-single-json",
+            "--no-warnings",
+            "--ignore-errors",
+            "--skip-download",
+            "--no-progress",
+            "--socket-timeout", "15",
+            "--playlist-end", str(limit),
+        ],
         target,
-    ]
+    )
     stdout, stderr = _run_ytdlp(command, timeout)
     payload = _parse_json_payload(stdout, stderr, "YouTube returned no playlist search data.")
 
@@ -631,27 +674,7 @@ def _direct_url(entry: dict) -> str | None:
     return None
 
 
-def resolve_youtube_stream(
-    url: str, *, timeout: float = 25.0, quality: str | None = None,
-) -> ResolvedStream:
-    """Resolve a YouTube video to direct video/audio URLs (for prefetching)."""
-    base = ytdlp_command()
-    if base is None:
-        raise YtDlpError("yt-dlp was not found on this system.")
-    command = [
-        *base,
-        "--no-warnings",
-        "--no-playlist",
-        "--skip-download",
-        "--no-progress",
-        "--socket-timeout", "15",
-        "--format", ytdl_format_for_quality(quality),
-        "-J",
-        url.strip(),
-    ]
-    stdout, stderr = _run_ytdlp(command, timeout)
-    payload = _parse_json_payload(stdout, stderr, "yt-dlp returned no stream data.")
-
+def _stream_from_payload(payload: dict) -> ResolvedStream:
     raw_formats = payload.get("requested_formats")
     if isinstance(raw_formats, list) and raw_formats:
         entries = [entry for entry in raw_formats if isinstance(entry, dict)]
@@ -716,6 +739,56 @@ def resolve_youtube_stream(
         expires_at=expires_at,
         user_agent=user_agent,
     )
+
+
+def resolve_youtube_stream(
+    url: str, *, timeout: float = 25.0, quality: str | None = None,
+) -> ResolvedStream:
+    """Resolve a YouTube video to direct video/audio URLs (for prefetching).
+
+    Each yt-dlp attempt uses one player client so the chosen video and audio
+    tracks come from the same client. If a client is bot-checked or yields an
+    unusable format, the remaining clients are tried within the time budget.
+    """
+    base = ytdlp_command()
+    if base is None:
+        raise YtDlpError("yt-dlp was not found on this system.")
+    options = [
+        "--no-warnings",
+        "--no-playlist",
+        "--skip-download",
+        "--no-progress",
+        "--socket-timeout", "15",
+        "--format", ytdl_format_for_quality(quality),
+        "--dump-single-json",
+    ]
+    deadline = time.monotonic() + max(1.0, float(timeout))
+    clients = tuple(YOUTUBE_PLAYER_CLIENTS) or ("visionos",)
+    last_error: YtDlpError | None = None
+    for index, client in enumerate(clients):
+        remaining = deadline - time.monotonic()
+        if index and remaining < YOUTUBE_MIN_FALLBACK_SECONDS:
+            break
+        if remaining <= 0:
+            break
+        command = _youtube_command(base, client, options, url.strip())
+        try:
+            stdout, stderr = _run_ytdlp(command, remaining)
+            payload = _parse_json_payload(stdout, stderr, "yt-dlp returned no stream data.")
+            return _stream_from_payload(payload)
+        except YtDlpError as exc:
+            last_error = exc
+            remaining = deadline - time.monotonic()
+            if index + 1 < len(clients) and remaining > YOUTUBE_MIN_FALLBACK_SECONDS:
+                log.info(
+                    "YouTube stream lookup with client %s failed (%s); trying next client",
+                    client, exc,
+                )
+                continue
+            break
+    if last_error is not None:
+        raise last_error
+    raise YtDlpError("Timed out waiting for yt-dlp.")
 
 
 class StreamPrefetcher:

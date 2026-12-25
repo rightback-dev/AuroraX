@@ -33,7 +33,8 @@ Screenshots use demo data.*
   **Ctrl+Shift+↑/↓** for a selected block, or by **dragging rows**; use
   **Download all** to send every YouTube video/playlist in the working Playlist
   through the download queue; the working playlist, last played item and local
-  resume position are restored on restart
+  resume position are restored on restart, and every Playlist edit is saved
+  immediately so a crash or forced restart cannot bring back an older list
 - **Add to Playlist** and **Star** buttons on the Radio, TV and YouTube tabs
   (and in other lists), working on the whole multi-selection, plus a themed
   right-click context menu with Add to Playlist, Star, Save for Later, Copy
@@ -95,7 +96,11 @@ Screenshots use demo data.*
   work too) and falling back to the local audio title; it shows a clear hint
   when nothing playable is on or no song metadata is available yet. Toolbar
   buttons also **Select all** results, **Download** the selected video(s) or
-  playlist(s) and save the selection to **Watch Later**
+  playlist(s) and save the selection to **Watch Later**. YouTube lookups pin
+  one player client per yt-dlp extraction and fall back through other clients
+  within a time budget; if mpv's own lookup still hits a bot check, EDL/format
+  or missing-stream error, AuroraX resolves one fresh direct stream and retries
+  playback once.
 - **Resume playback** for local files and YouTube videos: your position is
   saved automatically and restored when you play the item again, with a
   `4:55 / 23:40` badge in the Recent tab and a right-click *Start from
@@ -122,7 +127,8 @@ Screenshots use demo data.*
 - Settings (volume, last folder, YouTube query/mode/quality and whether the
   last search is remembered, radio sort, playback speed, audio normalization,
   resume playback, download folder and quality mode, window size, ...)
-  persisted between runs
+  persisted between runs; YouTube controls and Playlist edits are saved as they
+  change, not only on a clean exit
 
 ### Keyboard & mouse shortcuts
 

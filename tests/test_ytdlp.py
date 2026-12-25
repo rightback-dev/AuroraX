@@ -6,6 +6,7 @@ import pytest
 from aurorax.core.models import MediaKind, ResolvedStream
 from aurorax.services import ytdlp
 from aurorax.services.ytdlp import (
+    YOUTUBE_PLAYER_CLIENTS,
     StreamPrefetcher,
     YtDlpError,
     expand_youtube,
@@ -15,6 +16,9 @@ from aurorax.services.ytdlp import (
     resolve_youtube_stream,
     search_youtube,
     search_youtube_playlists,
+    youtube_extractor_args,
+    youtube_ytdl_args,
+    youtube_ytdl_raw_options,
     ytdl_format_for_quality,
 )
 
@@ -27,6 +31,19 @@ def test_normalize_quality_accepts_supported_values(quality):
 @pytest.mark.parametrize("bad", [None, "", "4k", "720", 720, True])
 def test_normalize_quality_falls_back_to_default(bad):
     assert normalize_youtube_quality(bad) == "720p"
+
+
+def test_youtube_client_helpers_pin_one_client():
+    assert YOUTUBE_PLAYER_CLIENTS[0] == "visionos"
+    assert youtube_extractor_args() == "youtube:player_client=visionos"
+    assert youtube_extractor_args("android_vr") == "youtube:player_client=android_vr"
+    assert youtube_ytdl_args("visionos") == [
+        "--extractor-args", "youtube:player_client=visionos",
+    ]
+    assert (
+        youtube_ytdl_raw_options()
+        == 'extractor-args="youtube:player_client=visionos"'
+    )
 
 
 def test_format_strings_respect_height_caps_and_prefer_h264():
@@ -110,6 +127,9 @@ def test_search_youtube_filters_and_formats(monkeypatch):
     assert len(commands) == 1
     assert commands[0][-1] == "ytsearch5:hello world"
     assert "--flat-playlist" in commands[0]
+    assert commands[0][commands[0].index("--extractor-args") + 1] == (
+        "youtube:player_client=visionos"
+    )
 
     assert [item.title for item in result.items] == ["Song A", "Live Now"]
     first = result.items[0]
@@ -180,6 +200,9 @@ def test_expand_youtube_playlist(monkeypatch):
     assert result.items[0].uri == "https://www.youtube.com/watch?v=one"
     assert result.items[0].group == "YouTube · My Playlist"
     assert "--flat-playlist" in commands[0]
+    assert commands[0][commands[0].index("--extractor-args") + 1] == (
+        "youtube:player_client=visionos"
+    )
 
 
 def test_expand_youtube_single_video_and_empty_playlist(monkeypatch):
@@ -212,7 +235,12 @@ def test_resolve_youtube_stream_separate_video_and_audio(monkeypatch):
     assert stream.audio_url == "https://media.example/audio?expire=2000000500"
     assert stream.user_agent == ""
     assert stream.expires_at == 2_000_000_000.0
-    assert "height<=480" in " ".join(commands[0])
+    command = commands[0]
+    assert "--dump-single-json" in command
+    assert command[command.index("--extractor-args") + 1] == (
+        "youtube:player_client=visionos"
+    )
+    assert "height<=480" in " ".join(command)
 
 
 def test_resolve_youtube_stream_combined_and_errors(monkeypatch):
@@ -234,6 +262,92 @@ def test_resolve_youtube_stream_combined_and_errors(monkeypatch):
     install_fake_ytdlp(monkeypatch, json.dumps({"formats": []}))
     with pytest.raises(YtDlpError, match="Couldn't resolve direct stream URLs"):
         resolve_youtube_stream("https://youtu.be/abc")
+
+
+def test_resolve_youtube_stream_falls_back_after_bot_check(monkeypatch):
+    import json
+
+    combined = {"url": "https://media.example/combined", "vcodec": "avc1", "acodec": "mp4a"}
+    calls = []
+
+    def fake_run(command, timeout):
+        calls.append(command)
+        client = command[command.index("--extractor-args") + 1].split("=", 1)[1]
+        assert "," not in client  # each attempt must pin a single player client
+        if len(calls) == 1:
+            assert client == "visionos"
+            return "", "ERROR: [youtube] abc: Sign in to confirm you're not a bot"
+        assert client == "android_vr"
+        return json.dumps(combined), ""
+
+    monkeypatch.setattr(ytdlp, "ytdlp_command", lambda: ["yt-dlp"])
+    monkeypatch.setattr(ytdlp, "_run_ytdlp", fake_run)
+    stream = resolve_youtube_stream("https://youtu.be/abc", timeout=25.0)
+    assert stream.video_url == "https://media.example/combined"
+    assert len(calls) == 2
+    # Every retry keeps the same quality selector.
+    assert "--format" in calls[0] and "--format" in calls[1]
+    assert calls[0][calls[0].index("--format") + 1] == calls[1][calls[1].index("--format") + 1]
+
+
+def test_resolve_youtube_stream_falls_back_after_unusable_format(monkeypatch):
+    import json
+
+    calls = []
+
+    def fake_run(command, timeout):
+        calls.append(command)
+        if len(calls) == 1:
+            return json.dumps({"requested_formats": [{
+                "url": "https://media.example/video-only",
+                "vcodec": "avc1", "acodec": "none",
+            }]}), ""
+        return json.dumps({"url": "https://media.example/combined",
+                           "vcodec": "avc1", "acodec": "mp4a"}), ""
+
+    monkeypatch.setattr(ytdlp, "ytdlp_command", lambda: ["yt-dlp"])
+    monkeypatch.setattr(ytdlp, "_run_ytdlp", fake_run)
+    stream = resolve_youtube_stream("https://youtu.be/abc", timeout=25.0)
+    assert stream.video_url == "https://media.example/combined"
+    assert len(calls) == 2
+
+
+def test_resolve_youtube_stream_reports_error_after_all_clients(monkeypatch):
+    calls = []
+
+    def fake_run(command, timeout):
+        calls.append(command)
+        return "", "ERROR: [youtube] abc: Sign in to confirm you're not a bot"
+
+    monkeypatch.setattr(ytdlp, "ytdlp_command", lambda: ["yt-dlp"])
+    monkeypatch.setattr(ytdlp, "_run_ytdlp", fake_run)
+    with pytest.raises(YtDlpError, match="not a bot"):
+        resolve_youtube_stream("https://youtu.be/abc", timeout=60.0)
+    clients = [
+        command[command.index("--extractor-args") + 1].split("=", 1)[1]
+        for command in calls
+    ]
+    assert clients == list(YOUTUBE_PLAYER_CLIENTS)
+
+
+def test_resolve_youtube_stream_shares_deadline_across_clients(monkeypatch):
+    clock = [0.0]
+    calls = []
+
+    def fake_run(command, timeout):
+        calls.append((command, timeout))
+        clock[0] += 22.0
+        return "", "ERROR: [youtube] abc: Sign in to confirm you're not a bot"
+
+    monkeypatch.setattr(ytdlp, "ytdlp_command", lambda: ["yt-dlp"])
+    monkeypatch.setattr(ytdlp, "_run_ytdlp", fake_run)
+    monkeypatch.setattr(ytdlp.time, "monotonic", lambda: clock[0])
+    with pytest.raises(YtDlpError, match="not a bot"):
+        resolve_youtube_stream("https://youtu.be/abc", timeout=25.0)
+    # Only 3 seconds of budget remains, below the minimum needed to start
+    # another client extraction.
+    assert len(calls) == 1
+    assert calls[0][1] == pytest.approx(25.0)
 
 
 def test_run_ytdlp_nice_prefix_and_errors(monkeypatch):
@@ -388,6 +502,9 @@ def test_search_youtube_playlists_parses_rows(monkeypatch):
     assert "search_query=lofi" in command[-1]
     assert "sp=EgIQAw%253D%253D" in command[-1] or "sp=EgIQAw%3D%3D" in command[-1]
     assert "--playlist-end" in command
+    assert command[command.index("--extractor-args") + 1] == (
+        "youtube:player_client=visionos"
+    )
 
     assert [p.title for p in result.playlists] == ["Morning Lo-Fi", "Jazz Covers"]
     first, second = result.playlists
@@ -430,6 +547,10 @@ def test_search_youtube_playlists_fills_missing_counts(monkeypatch):
     result = search_youtube_playlists("jazz", limit=3)
     assert result.playlists[0].video_count == 12
     assert len(calls) == 2
+    for command in calls:
+        assert command[command.index("--extractor-args") + 1] == (
+            "youtube:player_client=visionos"
+        )
 
 
 def test_search_youtube_playlists_errors(monkeypatch):

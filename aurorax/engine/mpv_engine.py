@@ -26,6 +26,7 @@ from aurorax.engine.base import EngineEvent, EngineEventType
 from aurorax.services.ytdlp import (
     is_youtube_url,
     normalize_youtube_quality,
+    youtube_ytdl_raw_options,
     ytdl_format_for_quality,
     ytdlp_executable,
 )
@@ -136,6 +137,9 @@ class MpvEngine:
             cursor_autohide="no",  # keep the pointer usable over the video
             ytdl=enable_ytdl,
             ytdl_format=ytdl_format_for_quality(self._ytdl_quality),
+            # Pass the same single YouTube client as our direct resolver so
+            # yt-dlp does not mix formats from different clients in mpv's EDL.
+            ytdl_raw_options=youtube_ytdl_raw_options(),
             volume=max(0, min(100, volume)),
             mute=muted,
             # Keep audio as the clock master and allow dropping late video

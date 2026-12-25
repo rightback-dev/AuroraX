@@ -1236,3 +1236,38 @@ bookmark button (before Copy and Refresh). All act on the selected row(s):
   status line explains that instead of opening a download prompt. The old
   “or drag rows” hint moved into the **Move** label’s hover tooltip to keep
   the row compact at the sidebar width.
+
+
+### 11.9 Playlist edits saved immediately, clearer icons and reliable YouTube playback
+
+- **Why an abrupt restart could bring back an older Playlist or search**:
+  AuroraX used to write the working Playlist and some YouTube settings only
+  when the window closed normally. If the app was forced to stop (or the
+  machine shut down), the last saved copy could be older than what was on
+  screen. The working Playlist is now saved right after every intended change
+  — adding, importing, clearing, removing, reordering, dragging or adding from
+  another panel — and the YouTube tab saves its query, mode, result count and
+  quality as soon as they change. Turning off **Remember last search** clears
+  any stale saved query straight away.
+- **Safer restore**: applying the saved Playlist at startup no longer counts
+  as a new edit, and a saved resume time is only attached to the exact item it
+  belongs to. If the saved “currently playing” item is no longer in the
+  Playlist, AuroraX restores the list without pretending the first row should
+  resume from that old time.
+- **Playlist toolbar icons and spacing**: **Download all** uses the
+  tray-with-down-arrow download icon, Playlist **Import** uses a separate
+  playlist-style icon, and the **Downloads** navigation button uses the
+  download icon too. **Download all** now has a visible gap before the
+  favourite star so the two controls are not crowded together.
+- **YouTube playback fixes**: recent YouTube failures in the log — *Sign in
+  to confirm you're not a bot*, EDL “could not open source file”, unknown or
+  unsupported file format, and no video/audio streams selected — came from
+  yt-dlp mixing results from several YouTube player clients in one lookup.
+  AuroraX now asks one client at a time in search/expand/resolve commands,
+  tries the next client if the first is checked or returns an unusable format,
+  and gives mpv the same single-client setting. Downloads may still offer both
+  reliable clients together because yt-dlp merges download formats safely.
+  Finally, if mpv's own lookup still fails on a YouTube item, AuroraX resolves
+  one fresh direct stream in the background and retries playback once. If that
+  also fails, you get the normal stopped state with **Retry / Next** instead of
+  silently skipping through a list.

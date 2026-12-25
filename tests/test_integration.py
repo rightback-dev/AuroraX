@@ -32,6 +32,9 @@ def test_mpv_engine_headless_options():
         assert 4 * 1024 * 1024 <= back_bytes <= 8 * 1024 * 1024
         assert 0 < float(mpv["demuxer-readahead-secs"]) <= 15.0
         assert mpv["ytdl-format"] == ytdl_format_for_quality("480p")
+        assert mpv["ytdl-raw-options"] == {
+            "extractor-args": "youtube:player_client=visionos",
+        }
 
         engine.set_ytdl_quality("1080p")
         assert mpv["ytdl-format"] == ytdl_format_for_quality("1080p")
@@ -412,6 +415,240 @@ def test_playlist_download_all_button_downloads_youtube_items(tmp_path, monkeypa
         )
     finally:
         app._on_close()
+        gc.unfreeze()
+
+
+def test_playlist_restore_guards_stale_resume_and_ignores_outside_current(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.storage.playlist_state import load_playlist, save_playlist
+    from aurorax.ui.main_window import App
+
+    playlist_path = tmp_path / "data" / "playlist.json"
+    items = [
+        MediaItem.from_uri(f"/music/{name}.mp3", name, kind=MediaKind.AUDIO)
+        for name in "AB"
+    ]
+    assert save_playlist(
+        playlist_path, items, current_uri=items[1].uri, position=42.0,
+    )
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        playlist = app.playlist_panel
+        assert app.controller.current.title == "B"
+        assert app.controller._resume_uri == items[1].uri
+        assert app.controller._resume_at == 42.0
+
+        # Editing the Playlist while stopped keeps B's saved resume point.
+        playlist.list_view.set_items([items[1], items[0]])
+        state = load_playlist(playlist_path)
+        assert [item.title for item in state.items] == ["B", "A"]
+        assert state.current_uri == items[1].uri
+        assert state.position == 42.0
+
+        # A current item outside the working Playlist is not persisted.
+        outside = MediaItem.from_uri(
+            "https://example.com/outside", "Outside", kind=MediaKind.AUDIO,
+        )
+        app.controller.queue.load([outside], start=0)
+        playlist.list_view.set_items([items[0]])
+        state = load_playlist(playlist_path)
+        assert state.current_uri == ""
+        assert state.position == 0.0
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+    # Saved state pointing at a URI no longer in the Playlist must not attach
+    # its resume position to the first remaining item.
+    assert save_playlist(
+        playlist_path, items, current_uri="https://example.com/gone", position=99.0,
+    )
+    try:
+        app2 = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        assert app2.controller.current.title == "A"
+        assert app2.controller._resume_uri is None
+        assert app2.controller._resume_at == 0.0
+        app2._save_playlist_state()
+        state = load_playlist(playlist_path)
+        assert state.current_uri == items[0].uri
+        assert state.position == 0.0
+    finally:
+        app2._on_close()
+        gc.unfreeze()
+
+
+def test_playlist_icons_and_download_all_spacing(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        playlist = app.playlist_panel
+        icons = app._icons
+        assert playlist.btn_download_all._image is icons["download"]
+        assert playlist.btn_import._image is icons["import"]
+        assert icons["download"] is not icons["import"]
+        assert (
+            icons["download"]._light_image.tobytes()
+            != icons["import"]._light_image.tobytes()
+        )
+        assert app.nav._glyphs["Downloads"] == "download"
+        gap = playlist.btn_download_all.winfo_rootx() - (
+            playlist.btn_star.winfo_rootx() + playlist.btn_star.winfo_width()
+        )
+        assert gap >= 8
+        assert (
+            playlist.btn_download_all.winfo_rootx()
+            + playlist.btn_download_all.winfo_width()
+            <= playlist.winfo_rootx() + playlist.winfo_width()
+        )
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_playlist_and_youtube_activity_persist_before_close(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.services.ytdlp import YouTubeSearchResult
+    from aurorax.storage.playlist_state import load_playlist
+    from aurorax.storage.settings import SettingsStore
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    settings_path = tmp_path / "config" / "settings.json"
+    try:
+        app.settings.confirm_exit = False
+        app.settings.confirm_clear_queue = False
+        app.settings.enable_ytdl = True
+        app.controller.set_ytdl_enabled(True)
+        app.update_idletasks()
+        app.update()
+
+        playlist = app.playlist_panel
+        playlist_path = app._playlist_state_path
+        playlist.add_items([
+            MediaItem.from_uri(f"/music/{name}.mp3", name, kind=MediaKind.AUDIO)
+            for name in "ABC"
+        ])
+        assert [item.title for item in load_playlist(playlist_path).items] == [
+            "A", "B", "C",
+        ]
+
+        playlist.list_view.reveal_index(0)
+        playlist._move_selected(1)
+        assert [item.title for item in load_playlist(playlist_path).items] == [
+            "B", "A", "C",
+        ]
+        playlist._remove_selected()
+        assert [item.title for item in load_playlist(playlist_path).items] == [
+            "B", "C",
+        ]
+
+        # Clearing to an empty playlist and then adding more is also saved
+        # immediately, without waiting for a clean window close.
+        playlist._clear()
+        assert load_playlist(playlist_path).items == ()
+        playlist.add_items([
+            MediaItem.from_uri("/music/d.mp3", "D", kind=MediaKind.AUDIO),
+            MediaItem.from_uri("/music/e.mp3", "E", kind=MediaKind.AUDIO),
+        ])
+        assert [item.title for item in load_playlist(playlist_path).items] == [
+            "D", "E",
+        ]
+
+        youtube = app._ensure_panel("YouTube")
+        youtube._on_mode_change("Music")
+        youtube._apply_limit(30)
+        youtube._on_quality_change("480p")
+        saved = SettingsStore(settings_path).load()
+        assert saved.youtube_search_mode == "music"
+        assert saved.youtube_limit == 30
+        assert saved.youtube_quality == "480p"
+
+        monkeypatch.setattr(
+            "aurorax.ui.panels.youtube_panel.search_youtube",
+            lambda query, mode="videos", limit=20: YouTubeSearchResult(
+                query=query, items=(),
+            ),
+        )
+        youtube.search_entry.insert(0, "first query")
+        youtube._search()
+        youtube._search_seq += 1  # ignore the mocked search result
+        assert SettingsStore(settings_path).load().youtube_last_query == "first query"
+
+        youtube._clear()
+        assert SettingsStore(settings_path).load().youtube_last_query == ""
+
+        youtube.search_entry.insert(0, "fresh query")
+        youtube._search()
+        youtube._search_seq += 1
+        assert SettingsStore(settings_path).load().youtube_last_query == "fresh query"
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+    # A fresh app instance restores the newest persisted Playlist and query.
+    try:
+        app2 = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        assert [item.title for item in app2.playlist_panel.list_view.items] == [
+            "D", "E",
+        ]
+        app2.update_idletasks()
+        youtube2 = app2._ensure_panel("YouTube")
+        assert youtube2.search_entry.get() == "fresh query"
+        assert app2.settings.youtube_search_mode == "music"
+        assert app2.settings.youtube_limit == 30
+        assert app2.settings.youtube_quality == "480p"
+        assert youtube2._mode == "music"
+        assert youtube2._limit == 30
+        assert youtube2._quality == "480p"
+    finally:
+        app2._on_close()
         gc.unfreeze()
 
 
@@ -2669,6 +2906,8 @@ def test_youtube_remember_query_setting_clears_and_skips_saving(tmp_path, monkey
         rebuilt = app._ensure_panel("YouTube")
         assert rebuilt.search_entry.get() == ""
         assert app.settings.youtube_last_query == ""
+        from aurorax.storage.settings import SettingsStore
+        assert SettingsStore(tmp_path / "config" / "settings.json").load().youtube_last_query == ""
     finally:
         app._on_close()
         gc.unfreeze()

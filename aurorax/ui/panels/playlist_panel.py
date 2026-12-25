@@ -30,7 +30,7 @@ class PlaylistPanel(ctk.CTkFrame):
     def __init__(
         self, master, controller: PlayerController, settings: Settings,
         tasks: TaskRunner, history: HistoryStore, logos: LogoService,
-        icons: dict | None = None, on_download_all=None,
+        icons: dict | None = None, on_download_all=None, on_items_changed=None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._c = controller
@@ -40,6 +40,7 @@ class PlaylistPanel(ctk.CTkFrame):
         self._logos = logos
         self._icons = icons or get_icons()
         self._on_download_all = on_download_all
+        self._on_items_changed = on_items_changed
         self._playlist_path: Path | None = None
 
         self.grid_rowconfigure(2, weight=1)
@@ -51,8 +52,10 @@ class PlaylistPanel(ctk.CTkFrame):
                    tooltip="Add media files to the playlist")
         self._tool(toolbar, "URL", "link", self._add_stream_url, kind="soft",
                    tooltip="Add a stream URL or YouTube playlist")
-        self._tool(toolbar, "", "import", self._import_playlist,
-                   tooltip="Import an M3U/M3U8 playlist file or URL")
+        self.btn_import = self._tool(
+            toolbar, "", "import", self._import_playlist,
+            tooltip="Import an M3U/M3U8 playlist file or URL",
+        )
         self._tool(toolbar, "", "save", self._save_as,
                    tooltip="Save playlist as M3U…")
         self._tool(toolbar, "", "remove", self._remove_selected,
@@ -63,11 +66,11 @@ class PlaylistPanel(ctk.CTkFrame):
         reorder_bar = ctk.CTkFrame(self, fg_color="transparent")
         reorder_bar.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
         self.btn_download_all = tool_button(
-            reorder_bar, self._icons, label="Download all",
+            reorder_bar, self._icons, label="Download all", icon="download",
             command=self._download_all, height=30,
             tooltip_text="Download every YouTube video and playlist in the Playlist",
         )
-        self.btn_download_all.pack(side="right", padx=(0, 4))
+        self.btn_download_all.pack(side="right", padx=(8, 2))
         self.btn_star = tool_button(
             reorder_bar, self._icons, label="", icon="star",
             command=self._star_selected, width=32, height=30,
@@ -78,23 +81,24 @@ class PlaylistPanel(ctk.CTkFrame):
             reorder_bar, text="Move", anchor="w", font=theme.font(10, "bold"),
             text_color=theme.TEXT_DIM,
         )
-        move_label.pack(side="left", padx=(3, 6))
+        move_label.pack(side="left", padx=(2, 4))
         Tooltip(move_label, "Drag rows to reorder, or use Up / Down (Alt+↑/↓)")
         tool_button(
             reorder_bar, self._icons, label="Up", icon="up",
             command=lambda: self._move_selected(-1), height=30,
             tooltip_text="Move the selected item up (Alt+↑)",
-        ).pack(side="left", padx=(0, 4))
+        ).pack(side="left", padx=(0, 3))
         tool_button(
             reorder_bar, self._icons, label="Down", icon="down",
             command=lambda: self._move_selected(1), height=30,
             tooltip_text="Move the selected item down (Alt+↓)",
-        ).pack(side="left", padx=(0, 4))
+        ).pack(side="left", padx=(0, 3))
 
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Add files, a stream URL, or import a playlist.",
             search_placeholder="Search playlist…",
             history=history, logos=logos, on_reorder=self._reorder,
+            on_items_changed=self._items_changed,
         )
         self.list_view.grid(row=2, column=0, sticky="nsew")
 
@@ -115,6 +119,11 @@ class PlaylistPanel(ctk.CTkFrame):
         return button
 
     # --------------------------------------------------------------- actions
+    def _items_changed(self) -> None:
+        """Persist working-playlist edits immediately, not only on close."""
+        if callable(self._on_items_changed):
+            self._on_items_changed()
+
     def _play_from(self, index: int) -> None:
         self._c.play_items(self.list_view.items, start=index)
 
