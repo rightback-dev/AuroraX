@@ -1258,7 +1258,10 @@ bookmark button (before Copy and Refresh). All act on the selected row(s):
   tray-with-down-arrow download icon, Playlist **Import** uses a separate
   playlist-style icon, and the **Downloads** navigation button uses the
   download icon too. **Download all** now has a visible gap before the
-  favourite star so the two controls are not crowded together.
+  favourite star so the two controls are not crowded together. The separate
+  **Move** caption was removed (the **Up**/**Down** buttons and their tooltips
+  still explain reordering) so both reorder labels display in full instead of
+  **Down** being clipped at narrow sidebar widths.
 - **YouTube playback fixes**: recent YouTube failures in the log — *Sign in
   to confirm you're not a bot*, EDL “could not open source file”, unknown or
   unsupported file format, and no video/audio streams selected — came from

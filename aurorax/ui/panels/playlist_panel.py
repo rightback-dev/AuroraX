@@ -21,7 +21,7 @@ from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
 from aurorax.ui.panels import add_selected_to_favorites
 from aurorax.ui.tasks import TaskRunner
-from aurorax.ui.widgets import Tooltip, tool_button
+from aurorax.ui.widgets import tool_button
 
 log = logging.getLogger(__name__)
 
@@ -77,22 +77,18 @@ class PlaylistPanel(ctk.CTkFrame):
             tooltip_text="Add selected item(s) to Favorites",
         )
         self.btn_star.pack(side="right")
-        move_label = ctk.CTkLabel(
-            reorder_bar, text="Move", anchor="w", font=theme.font(10, "bold"),
-            text_color=theme.TEXT_DIM,
-        )
-        move_label.pack(side="left", padx=(2, 4))
-        Tooltip(move_label, "Drag rows to reorder, or use Up / Down (Alt+↑/↓)")
-        tool_button(
+        self.btn_up = tool_button(
             reorder_bar, self._icons, label="Up", icon="up",
             command=lambda: self._move_selected(-1), height=30,
-            tooltip_text="Move the selected item up (Alt+↑)",
-        ).pack(side="left", padx=(0, 3))
-        tool_button(
+            tooltip_text="Move the selected item up (Alt+↑); drag rows to reorder",
+        )
+        self.btn_up.pack(side="left", padx=(2, 3))
+        self.btn_down = tool_button(
             reorder_bar, self._icons, label="Down", icon="down",
             command=lambda: self._move_selected(1), height=30,
-            tooltip_text="Move the selected item down (Alt+↓)",
-        ).pack(side="left", padx=(0, 3))
+            tooltip_text="Move the selected item down (Alt+↓); drag rows to reorder",
+        )
+        self.btn_down.pack(side="left")
 
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Add files, a stream URL, or import a playlist.",

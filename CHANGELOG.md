@@ -143,7 +143,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - **Playlist toolbar icons**: **Download all** now uses the tray-and-arrow
   download glyph, Playlist **Import** uses a distinct playlist-style glyph,
   and the **Downloads** navigation entry uses the download glyph. **Download
-  all** also has a clear gap from the favorite star button.
+  all** also has a clear gap from the favorite star button. The Playlist
+  **Move** caption was removed so the compact **Up** and **Down** buttons have
+  room for their full labels without clipping.
 - Mini-player mode now opens centered on the screen, and restores the saved
   full-window geometry on exit.
 - YouTube controls reflowed into compact rows: the wider

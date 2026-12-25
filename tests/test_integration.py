@@ -522,6 +522,13 @@ def test_playlist_icons_and_download_all_spacing(tmp_path, monkeypatch):
             != icons["import"]._light_image.tobytes()
         )
         assert app.nav._glyphs["Downloads"] == "download"
+        for button, label in ((playlist.btn_up, "Up"), (playlist.btn_down, "Down")):
+            assert button.cget("text") == label
+            assert button.winfo_width() >= button.winfo_reqwidth()
+        assert (
+            playlist.btn_down.winfo_x() + playlist.btn_down.winfo_width()
+            < playlist.btn_star.winfo_x()
+        )
         gap = playlist.btn_download_all.winfo_rootx() - (
             playlist.btn_star.winfo_rootx() + playlist.btn_star.winfo_width()
         )
