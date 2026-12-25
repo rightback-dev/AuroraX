@@ -1,4 +1,4 @@
-"""Clip a borderless Toplevel to a rounded rectangle.
+"""Clip a window (or an embedded child window) to a rounded rectangle.
 
 A Tk window is rectangular, so a rounded CTkFrame inside an override-redirect
 Toplevel still shows the square corners of the window behind it. On X11 the
@@ -182,7 +182,8 @@ def _parent_of(x11, display, window_id: int) -> tuple[int, int]:
     return root.value, parent.value
 
 
-def _shape_x11(window_id: int, width: int, height: int, radius: int) -> bool:
+def _shape_x11(window_id: int, width: int, height: int, radius: int,
+               *, include_parent: bool = True) -> bool:
     x11, xext = _load_x11()
     if x11 is None or xext is None:
         return False
@@ -196,18 +197,21 @@ def _shape_x11(window_id: int, width: int, height: int, radius: int) -> bool:
     try:
         # Tk wraps each toplevel in a rectangular X11 parent window. Shaping
         # only winfo_id() leaves that wrapper visible as a square backing
-        # around the rounded child, so clip the wrapper too.
+        # around the rounded child, so clip the wrapper too. Embedded child
+        # windows (the mpv surface) must NOT shape their parent card: clipping
+        # the child also clips its descendant video window.
         targets = [window_id]
-        root, parent = _parent_of(x11, display, window_id)
-        if parent and parent != root:
-            targets.append(parent)
+        if include_parent:
+            root, parent = _parent_of(x11, display, window_id)
+            if parent and parent != root:
+                targets.append(parent)
         for target in targets:
             if _x_error_seen:
                 break
             _round_mask(x11, xext, display, target, width, height, radius)
         x11.XSync(display, 0)
         if _x_error_seen:
-            log.debug("overlay window disappeared while shaping; skipped")
+            log.debug("window disappeared while shaping; skipped")
             return False
         return True
     finally:
@@ -215,37 +219,58 @@ def _shape_x11(window_id: int, width: int, height: int, radius: int) -> bool:
         x11.XCloseDisplay(display)
 
 
-def _shape_windows(window_id: int, width: int, height: int, radius: int) -> bool:
+def _shape_windows(window_id: int, width: int, height: int, radius: int,
+                   *, include_parent: bool = True) -> bool:
     try:
         from ctypes import wintypes
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
         user32.GetAncestor.restype = wintypes.HWND
         user32.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
-        hwnd = user32.GetAncestor(wintypes.HWND(window_id), 2) or window_id  # GA_ROOT
+        if include_parent:
+            hwnd = user32.GetAncestor(wintypes.HWND(window_id), 2) or window_id  # GA_ROOT
+        else:
+            hwnd = window_id
+        if radius <= 0:
+            # Reset any previous region so fullscreen/mini stays rectangular.
+            return bool(user32.SetWindowRgn(wintypes.HWND(hwnd), None, True))
         rgn = gdi32.CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2)
         if not rgn:
             return False
-        user32.SetWindowRgn(hwnd, rgn, True)
+        if not user32.SetWindowRgn(wintypes.HWND(hwnd), rgn, True):
+            gdi32.DeleteObject(rgn)
+            return False
         return True
     except Exception as exc:  # noqa: BLE001 - shaping is cosmetic
         log.debug("could not shape window on Windows: %s", exc)
         return False
 
 
-def apply_rounded_shape(window: tk.Misc, radius: int) -> None:
-    """Clip ``window`` to a rounded rectangle of ``radius`` pixels."""
+def apply_rounded_shape(window: tk.Misc, radius: int, *,
+                        include_parent: bool = True) -> bool:
+    """Clip ``window`` to a rounded rectangle of ``radius`` pixels.
+
+    Returns True when the platform applied the clip. ``include_parent`` is
+    disabled for embedded child windows so only the child and its descendants
+    are clipped, not the surrounding card.
+    """
     try:
         if not window.winfo_exists():
-            return
+            return False
         window.update_idletasks()
         width, height = window.winfo_width(), window.winfo_height()
         if width <= 2 or height <= 2:
-            return
+            return False
         window_id = window.winfo_id()
         if sys.platform.startswith("linux"):
-            _shape_x11(window_id, width, height, radius)
-        elif sys.platform.startswith("win"):
-            _shape_windows(window_id, width, height, radius)
+            return _shape_x11(
+                window_id, width, height, radius, include_parent=include_parent,
+            )
+        if sys.platform.startswith("win"):
+            return _shape_windows(
+                window_id, width, height, radius, include_parent=include_parent,
+            )
+        return False
     except Exception:  # noqa: BLE001 - cosmetic; never break full screen
-        log.debug("could not shape overlay window", exc_info=True)
+        log.debug("could not shape window", exc_info=True)
+        return False

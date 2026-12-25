@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import tkinter as tk
 from pathlib import Path
 
@@ -100,6 +101,11 @@ class GifAnimation:
 
 
 class VideoView(ctk.CTkFrame):
+    _clip_ready = False
+    _clip_after: str | None = None
+    _clip_signature: tuple | None = None
+    _clip_shape_supported: bool | None = None
+
     def __init__(self, master) -> None:
         super().__init__(master, fg_color="black")
         self.grid_rowconfigure(0, weight=1)
@@ -109,6 +115,10 @@ class VideoView(ctk.CTkFrame):
         # Relative placement follows VideoView's actual size immediately on
         # fullscreen/restore Configure events; grid could retain a stale cell.
         self.surface.place(x=0, y=0, relwidth=1, relheight=1)
+        self._clip_ready = True
+        self._clip_after = None
+        self._clip_signature = None
+        self._clip_shape_supported = None
         self._art_label = tk.Label(self, bg="black", bd=0, highlightthickness=0)
         self._art = GifAnimation(resource_dir() / "gif" / "music.gif", self._art_label)
         self._art_visible = False
@@ -156,7 +166,102 @@ class VideoView(ctk.CTkFrame):
         self.surface.bind("<Motion>", self._on_mouse_motion, add="+")
         self.bind("<Motion>", self._on_mouse_motion, add="+")
         self.bind("<Configure>", self._position_overlay, add="+")
+        self.bind("<Configure>", self._on_view_configure, add="+")
         self.bind("<Destroy>", self._on_destroy, add="+")
+        self._schedule_surface_clip()
+
+    def configure(self, require_redraw=False, **kwargs):
+        corner_changed = "corner_radius" in kwargs or "border_width" in kwargs
+        result = super().configure(require_redraw=require_redraw, **kwargs)
+        if corner_changed and self._clip_ready:
+            self._schedule_surface_clip()
+        return result
+
+    def _on_view_configure(self, _event=None) -> None:
+        self._schedule_surface_clip()
+
+    def _schedule_surface_clip(self) -> None:
+        if not self._clip_ready or self._clip_after is not None:
+            return
+        try:
+            self._clip_after = self.after_idle(self._apply_surface_clip)
+        except tk.TclError:
+            self._clip_after = None
+
+    @staticmethod
+    def _fallback_inset(radius: int, border: int) -> int:
+        # A square child inset by less than r*(1-1/sqrt(2)) would poke out of
+        # the rounded card at the corners when window shaping is unavailable.
+        gap = math.ceil(radius * (1.0 - 1.0 / math.sqrt(2.0)))
+        return max(gap, border)
+
+    def _place_surface(self, inset: int) -> None:
+        inset = max(0, int(inset))
+        self.surface.place(
+            x=inset, y=inset, relwidth=1, relheight=1,
+            width=-2 * inset, height=-2 * inset,
+        )
+
+    def _apply_surface_clip(self) -> None:
+        self._clip_after = None
+        if not self._clip_ready:
+            return
+        try:
+            radius = max(0, int(self.cget("corner_radius") or 0))
+            border = max(0, int(self.cget("border_width") or 0))
+        except (tk.TclError, TypeError, ValueError):
+            return
+        if radius <= 0:
+            # Fullscreen and mini mode use the whole rectangle.
+            self._place_surface(0)
+            try:
+                self.surface.update_idletasks()
+                width, height = self.surface.winfo_width(), self.surface.winfo_height()
+            except tk.TclError:
+                return
+            key = ("full", width, height)
+            if key != self._clip_signature:
+                self._clip_signature = key
+                apply_rounded_shape(self.surface, 0, include_parent=False)
+            return
+        shaped = self._clip_shape_supported is not False
+        inset = border if shaped else self._fallback_inset(radius, border)
+        self._place_surface(inset)
+        try:
+            self.surface.update_idletasks()
+            width, height = self.surface.winfo_width(), self.surface.winfo_height()
+        except tk.TclError:
+            return
+        if width <= 2 or height <= 2:
+            return
+        clip_radius = max(0, radius - inset)
+        key = (width, height, clip_radius, inset, shaped)
+        if key == self._clip_signature:
+            return
+        if shaped:
+            applied = apply_rounded_shape(
+                self.surface, clip_radius, include_parent=False,
+            )
+            if applied:
+                self._clip_shape_supported = True
+                self._clip_signature = key
+                return
+            # Platforms without window shaping (or a failed clip): fall back
+            # to a safe inset so square video corners cannot poke outside the
+            # rounded card.
+            self._clip_shape_supported = False
+            inset = self._fallback_inset(radius, border)
+            self._place_surface(inset)
+            try:
+                self.surface.update_idletasks()
+                width, height = self.surface.winfo_width(), self.surface.winfo_height()
+            except tk.TclError:
+                return
+            self._clip_signature = (
+                width, height, max(0, radius - inset), inset, False,
+            )
+            return
+        self._clip_signature = key
 
     def window_id(self) -> int:
         self.update_idletasks()
@@ -499,9 +604,16 @@ class VideoView(ctk.CTkFrame):
         self.shutdown()
 
     def shutdown(self) -> None:
+        self._clip_ready = False
         self._art.stop()
         self._cancel_overlay_hide()
         self._cancel_fade()
+        if self._clip_after is not None:
+            try:
+                self.after_cancel(self._clip_after)
+            except tk.TclError:
+                pass
+            self._clip_after = None
         if self._fs_tick_id is not None:
             try:
                 self.after_cancel(self._fs_tick_id)

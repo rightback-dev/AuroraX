@@ -2244,6 +2244,88 @@ def test_fullscreen_overlay_layout(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
+def test_player_surface_rounding_and_fullscreen_mini_reset(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui import video_view as video_view_module
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        view = app.video_view
+        view._apply_surface_clip()
+        assert int(view.cget("corner_radius")) == 14
+        assert int(view.cget("border_width")) == 1
+        fallback_inset = view._fallback_inset(14, 1)
+        assert fallback_inset == 5
+        normal_inset = (
+            fallback_inset if view._clip_shape_supported is False else 1
+        )
+        assert view.surface.winfo_x() == normal_inset
+        assert view.surface.winfo_y() == normal_inset
+        assert view.surface.winfo_width() == view.winfo_width() - 2 * normal_inset
+        assert view.surface.winfo_height() == view.winfo_height() - 2 * normal_inset
+
+        app._toggle_player_fullscreen()
+        app.update_idletasks()
+        app.update()
+        view._apply_surface_clip()
+        assert int(view.cget("corner_radius")) == 0
+        assert view.surface.winfo_x() == 0
+        assert view.surface.winfo_y() == 0
+        assert view.surface.winfo_width() == view.winfo_width()
+        assert view.surface.winfo_height() == view.winfo_height()
+
+        app._exit_player_fullscreen()
+        app.update_idletasks()
+        app.update()
+        view._apply_surface_clip()
+        assert int(view.cget("corner_radius")) == 14
+        assert view.surface.winfo_x() == normal_inset
+
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        view._apply_surface_clip()
+        assert int(view.cget("corner_radius")) == 0
+        assert view.surface.winfo_x() == 0
+        assert view.surface.winfo_width() == view.winfo_width()
+
+        app._exit_mini_mode()
+        app.update_idletasks()
+        app.update()
+        view._apply_surface_clip()
+        assert int(view.cget("corner_radius")) == 14
+        assert view.surface.winfo_x() == normal_inset
+
+        # If platform shaping fails/unsupported, keep a safe square inset.
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                video_view_module, "apply_rounded_shape",
+                lambda *_args, **_kwargs: False,
+            )
+            view._clip_shape_supported = None
+            view._clip_signature = None
+            view._apply_surface_clip()
+            assert view._clip_shape_supported is False
+            assert view.surface.winfo_x() == fallback_inset
+            assert view.surface.winfo_y() == fallback_inset
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_stream_title_header_crisp_list_rows_and_real_app_icon(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

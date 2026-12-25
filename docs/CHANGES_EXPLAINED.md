@@ -1287,3 +1287,21 @@ so the rounded card and border show around the list panel. The Playlist toolbar
 button gaps were tightened from 4 px to 2 px to keep the sixth button fully
 visible inside the narrower content area; a screenshot check confirmed rounded
 corners on all four sides and no clipped toolbar buttons.
+
+### 11.11 Making the player card rounded corners visible
+
+The player card (`VideoView`) already asked for `corner_radius=14` and a 1 px
+border, but the embedded `surface` frame that mpv draws into filled the whole
+rectangle. The surface is now placed 1 px inside the card and clipped to a
+rounded rectangle (`radius - inset`) with the X11 Shape extension or
+`SetWindowRgn` on Windows. Clipping the surface also clips mpv's descendant
+video window, so video frames no longer paint over the rounded corners. The
+shaping helper takes `include_parent=False` for embedded windows so it clips
+only the surface, not the surrounding card. When shaping is unsupported or
+fails (for example macOS), the surface falls back to a safe square inset
+(`ceil(r * (1 - 1/sqrt(2)))`, 5 px for the 14 px radius) so square video corners
+stay inside the rounded card. Fullscreen and mini mode use `corner_radius=0`,
+`border_width=0` and reset the surface to the full rectangle; returning to the
+normal layout restores the inset and rounded clip. Clipping is scheduled on
+idle after configure/resize events with a cached signature so repeated X11 calls
+are avoided.

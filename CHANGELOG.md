@@ -162,6 +162,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
   its rectangular panel children no longer paint over the outer card's
   `corner_radius=14` corners and border. The Playlist toolbar gaps were
   tightened to keep all six buttons fully visible at the new inner width.
+- **The player card now has rounded corners too**: `VideoView` insets its mpv
+  surface inside the rounded card and clips the surface (and mpv's descendant
+  video window) to a matching rounded shape on X11/Windows, so video does not
+  cover the corners. Where window shaping is unavailable or fails, the surface
+  uses a safe 5 px inset instead. Fullscreen and mini mode keep the player
+  rectangular and restore the rounded clip when returning to the normal
+  layout.
 - **Playlist edits and YouTube search settings survive an abrupt restart**:
   every intended working-Playlist change (add, import, clear, remove, reorder,
   drag, add from panels) is written immediately instead of waiting for a clean
