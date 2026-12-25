@@ -36,10 +36,14 @@ def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
     cmd = build_download_command("https://youtu.be/abc123", "/tmp/AuroraX", "480p")
     assert cmd[:4] == ["/usr/bin/python3", "-m", "yt_dlp", "--no-playlist"]
     assert "-f" in cmd
-    assert cmd[cmd.index("-f") + 1] == (
-        "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/"
-        "bestvideo[height<=480]+bestaudio/best[height<=480]/best"
+    selector = cmd[cmd.index("-f") + 1]
+    assert selector.startswith(
+        "bestvideo[height<=480][ext=mp4][protocol=https]+"
+        "bestaudio[ext=m4a][protocol=https]/"
     )
+    assert "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/" in selector
+    assert "bestvideo[height<=480]+bestaudio/best[height<=480]/best" in selector
+    assert "m3u8" not in selector
     assert "--merge-output-format" in cmd
     assert "--no-progress" not in cmd
     assert "--progress" in cmd
@@ -86,7 +90,38 @@ def test_download_youtube_streams_progress_and_returns_file(tmp_path, monkeypatc
     )
     assert result == target
     assert captured and captured[0][-1] == "https://youtu.be/abc123"
-    assert progress == [0.0, 50.0, 100.0]
+    # Streaming 100% is held at 99% until the saved file is verified.
+    assert progress == [0.0, 50.0, 99.0, 100.0]
+
+
+def test_download_progress_handles_fragment_estimate_and_format_restart(tmp_path):
+    target = tmp_path / "video.mp4"
+    target.write_bytes(b"data")
+
+    def fake_popen(_command):
+        return FakeProcess([
+            "[download] 100.0% of ~   712.00B at 400B/s ETA Unknown (frag 0/4)",
+            "[download]   0.2% of ~ 356.00KiB at 400B/s ETA Unknown (frag 1/4)",
+            "[download] 100.0% of ~ 356.00KiB at 400B/s ETA Unknown (frag 2/4)",
+            "[download] 100.0% of ~ 712.00KiB at 400B/s ETA Unknown (frag 4/4)",
+            "[download] Destination: audio.m4a",
+            "[download]   0.0% of 10.00MiB",
+            "[download]  50.0% of 10.00MiB",
+            str(target),
+        ])
+
+    progress = []
+    download_youtube(
+        "https://youtu.be/abc123", tmp_path, "720p",
+        on_progress=progress.append, spawner=fake_popen,
+    )
+    # Never stuck at the bogus early 100%, fragment progress advances, and a
+    # second format restarts from 0% instead of being suppressed.
+    assert progress[0] == 0.0
+    assert 25.0 in progress and 50.0 in progress
+    assert progress.count(100.0) == 1 and progress[-1] == 100.0
+    assert 0.0 in progress[progress.index(50.0):]  # audio format restart reported
+    assert all(0.0 <= value <= 100.0 for value in progress)
 
 
 def test_download_control_pause_resume_cancel(monkeypatch):

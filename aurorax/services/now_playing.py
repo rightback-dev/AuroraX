@@ -46,6 +46,37 @@ _RADIOBRUNO_PROGRAM_URL = "https://meta1.xdevel.com/program/current/radio-bruno"
 
 _BRACKETS_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 _BANDWIDTH_RE = re.compile(r"BANDWIDTH=(\d+)", re.IGNORECASE)
+_RADIOITALIA_TITLES = frozenset({
+    "radio italia",
+    "radio italia tv",
+    "radioitaliatv",
+    "radio italia solomusicaitaliana",
+    "radio italia solo musica italiana",
+    "radio italia live",
+})
+_RTL_TITLES = frozenset({
+    "rtl 102.5",
+    "rtl 102.5 tv",
+    "rtl 102.5 radiovisione",
+    "rtl 102.5 radio visione",
+    "rtl1025",
+    "rtl1025tv",
+    "radiovisione",
+})
+_RADIOBRUNO_TITLES = frozenset({
+    "radio bruno",
+    "radio bruno tv",
+    "radio bruno t v",
+})
+_RADIOITALIA_HOST_RE = re.compile(
+    r"(?:^|\.)radioitalia(?:tv)?(?![-_](?:cina|trend|samsung))(?:\.[^.]*)*$",
+)
+_RADIOITALIA_PATH_RE = re.compile(
+    r"(?:^|[/._-])radioitalia(?:tv)?(?![-_](?:cina|trend|samsung))(?:$|[/._-])",
+)
+_RTL_IDENTITY_RE = re.compile(
+    r"(?:^|[./_-])rtl-?1025(?:tv)?(?![-_](?:traffic|plus|best))(?:$|[./_])",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,31 +108,27 @@ def detect_station(item: MediaItem) -> str | None:
     if not item.is_stream:
         return None
     parsed = urlparse(item.uri)
-    host = parsed.netloc.casefold()
+    host = parsed.hostname.casefold() if parsed.hostname else ""
     path = parsed.path.casefold()
     title = _base_title(item.title)
-    # "Allzic Radio Italia" must not be mistaken for the Italian station, so
-    # match Radio Italia's title only at the start of the station name.
-    if (
-        "radioitalia" in host
-        or "radioitalia" in path
-        or title == "radio italia"
-        or title.startswith("radio italia ")
-    ):
+    # Match exact station identities rather than prefixes: "Radio Italia Cina
+    # Tv" / "Radio Italia Trend" and "RTL 102.5 Best/Traffic/Plus" are distinct
+    # channels with different music, so attaching the main station provider
+    # would display the wrong song.
+    italia_host = (
+        _RADIOITALIA_HOST_RE.search(host) is not None
+        or _RADIOITALIA_PATH_RE.search(path) is not None
+    )
+    if title in _RADIOITALIA_TITLES or italia_host:
         return "radioitalia"
     if (
-        "rtl 102.5" in title
-        or "rtl1025" in title
-        or "radiovisione" in title
-        or "rtl-1025" in host
-        or "rtl-1025" in path
-        or "rtl1025" in host
-        or "rtl1025" in path
+        title in _RTL_TITLES
+        or _RTL_IDENTITY_RE.search(host) is not None
+        or _RTL_IDENTITY_RE.search(path) is not None
     ):
         return "rtl"
     if (
-        title == "radio bruno"
-        or title.startswith("radio bruno ")
+        title in _RADIOBRUNO_TITLES
         or "radiobruno" in host
         or "radio-bruno" in host
         or "radiobruno" in path

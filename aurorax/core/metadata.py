@@ -58,6 +58,24 @@ def _to_text(value: Any) -> str:
     return ""
 
 
+def _tilde_metadata_title(text: str) -> str:
+    """Decode Radio 105-style tilde-delimited ICY metadata.
+
+    Their streams send ``Title~Artist~~Year~ISRC~Seconds~Start~End~Station~…``
+    in ``icy-title``. Showing the raw tag (or searching for it) is unreadable;
+    the first two fields carry the actual song. Empty leading fields (e.g. the
+    Trap feed) mean no song is currently published.
+    """
+    parts = [part.strip(" -–—|") for part in text.split("~")]
+    title = parts[0] if parts else ""
+    artist = parts[1] if len(parts) > 1 else ""
+    if artist and title:
+        if artist.casefold() in title.casefold():
+            return title
+        return f"{artist} - {title}"
+    return title or artist
+
+
 def clean_stream_title(value: Any) -> str:
     """Normalise one metadata string, or return ``""`` for noise/placeholders."""
     text = _to_text(value)
@@ -65,6 +83,8 @@ def clean_stream_title(value: Any) -> str:
     # malformed ICY tag cannot break Tk rendering.
     text = "".join(ch if ord(ch) >= 32 else " " for ch in text)
     text = " ".join(text.split()).strip(" -–—|")
+    if text.count("~") >= 5:
+        text = _tilde_metadata_title(text)
     if text.casefold() in _PLACEHOLDERS:
         return ""
     return text[:_MAX_TITLE_LEN].rstrip()

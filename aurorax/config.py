@@ -2,7 +2,8 @@
 
 This module has no GUI or mpv imports, so anything can import it safely.
 Set the ``AURORAX_HOME`` environment variable to keep *all* user data
-(settings, history, logs) inside one folder - handy for a USB stick or tests.
+(settings, history, logs, default downloads) inside one folder - handy for a
+USB stick or tests, and keeping test/probe runs from touching real downloads.
 """
 from __future__ import annotations
 
@@ -69,6 +70,14 @@ def data_dir() -> Path:
 def log_dir() -> Path:
     home = _home_override()
     return home / "logs" if home else Path(user_log_dir(APP_NAME, appauthor=False))
+
+
+def downloads_dir() -> Path:
+    """Default download folder; follows ``AURORAX_HOME`` when it is set."""
+    home = _home_override()
+    if home is not None:
+        return home / "Downloads" / "AuroraX"
+    return Path.home() / "Downloads" / "AuroraX"
 
 
 def ensure_app_dirs() -> None:

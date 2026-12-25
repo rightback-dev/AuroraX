@@ -124,13 +124,18 @@ promotes the stream title and keeps the channel name underneath). The
 
 1. **Engine metadata** — `MpvEngine` observes mpv's `metadata` property, caches
    `stream_title`, and `core/metadata.py` extracts `icy-title`/`StreamTitle`,
-   artist+title, programme-title or media-title fields. mpv callbacks never
+   artist+title, programme-title or media-title fields. Radio 105's
+   tilde-delimited ICY format (`Title~Artist~~Year~ISRC~…`) is decoded to
+   `Artist - Title` or `""` when no song is published. mpv callbacks never
    touch Tk; the UI reads the cached string.
 2. **Station providers** — `NowPlayingService` recognises a few broadcasters
    whose streams do not publish changing ICY tags: RTL 102.5 (song info
    embedded as ID3 JSON in HLS segments, with the public API as fallback),
    Radio Italia (`onAir` JSON) and Radio Bruno / Radio Bruno TV (XDevel
    `meta1` current-song endpoint with current-programme fallback).
+   `detect_station()` matches exact station titles/URL identities and rejects
+   separate channels with similar names (Radio Italia Cina TV/Trend, RTL 102.5
+   Traffic/+ Plus/Best) so another station's provider never displays there.
 3. **XMLTV EPG** — `EpgService` downloads guides linked from the M3U header
    (`x-tvg-url`/`url-tvg` → `MediaItem.guide_url`) on a background thread and
    caches them under `<AURORAX_HOME>/data/epg` for six hours. `core/epg.py`
@@ -204,7 +209,14 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   items can never save the outgoing position under the incoming item's URI.
 - Full-screen `VideoView` hides the mouse cursor (`cursor="none"` on the root,
   view and surface) once the overlay fade completes, restoring it on pointer
-  activity or exit.
+  activity or exit. The overlay is a separate override-redirect `CTkToplevel`,
+  so `App._bind_shortcut_keys(overlay)` attaches the same shortcut bindings
+  there, and `VideoView._release_overlay_focus()` returns focus to the main
+  window whenever the overlay hides/fades/exits or is destroyed.
+- `LogoService` photos are `ImageTk.PhotoImage` objects held in a bounded LRU;
+  because an evicted Tk image would be collected while still displayed, widgets
+  (`brand_logo`, `header_logo`, `VideoView._logo_image`) and the painted canvas
+  rows (`MediaListView._painted_photos`) keep their own live references.
 - Mini-player mode (`App._enter_mini_mode()` / `_exit_mini_mode()`) hides the
   chrome, lowers `minsize`, places a 340×230 always-on-top window centered on
   the virtual screen (`_mini_position()`), and keeps `VideoView` / mpv's
@@ -222,7 +234,10 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   `build_download_command()` uses `--continue`, `-P <folder>`,
   `-P temp:<folder>/.incomplete` and a relative `-o` template, so yt-dlp keeps
   in-progress files in the hidden `.incomplete/` folder and moves the completed
-  media into the downloads folder. `DownloadControl` exposes thread-safe
+  media into the downloads folder. Format selectors prefer direct HTTPS DASH
+  video+audio over fragmented HLS. Progress parsing uses fragment counts when
+  present, resets on each new `Destination:` format, caps streaming at 99% and
+  emits 100% only after the saved file path is verified. `DownloadControl` exposes thread-safe
   `pause()`/`resume()`/`cancel()`/`interrupt()` for the running subprocess
   (`SIGSTOP`/`SIGCONT`/`SIGKILL` on its own POSIX process group,
   `NtSuspendProcess`/`taskkill` on Windows); explicit `cancel()` raises
@@ -240,7 +255,9 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   re-queues entries in order via `_restore_download_queue()` so the active
   video resumes and the rest of the queue continues. The right-click
   `PopupMenu` offers *Download video* for YouTube URLs in any list;
-  `Settings.download_dir` defaults to `~/Downloads/AuroraX` and
+  `Settings.download_dir` defaults to `~/Downloads/AuroraX` (or
+  `<AURORAX_HOME>/Downloads/AuroraX` when `AURORAX_HOME` is set, keeping tests
+  and probes isolated from live partials) and
   `Settings.download_quality_mode` defaults to `"ask"` (`DownloadOptionsDialog`
   with thumbnail, content type and quality), with `"youtube"` reusing
   `youtube_quality`. Active jobs live in `App._download_jobs` with

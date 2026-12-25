@@ -1132,3 +1132,27 @@ bookmark button (before Copy and Refresh). All act on the selected row(s):
   `Selected all 12 results.` in the status line, so you can select all search
   results and then press Download or Watch Later for a batch action. It is
   disabled when the list is empty.
+
+
+### 11.5 Reliability fixes for downloads, logos, shortcuts and radio metadata
+
+- **Disappearing logos**: Tk image objects must stay referenced by a live widget
+  or canvas row. The header brand mark, header artwork, audio-stream logo and
+  painted list rows now keep their own references, so they stay visible even
+  when the logo cache rotates out an old entry.
+- **Shortcuts in full screen**: the floating full-screen controls are their own
+  window and can own keyboard focus. That window now gets the same playback
+  shortcut bindings, and hiding/fading/exiting/closing it returns focus to the
+  main window so `Space`, `F`, `Esc`, `M`, seek and other shortcuts keep
+  working without an extra click.
+- **Radio/TV song metadata**: Radio 105's rich `Title~Artist~~Year~ISRC~…` ICY
+  tags are shown as a normal `Artist - Title` (or nothing when the fields are
+  empty), and provider matching is exact so similarly named stations no longer
+  show another station's song.
+- **Download progress and completion**: fragmented streams report progress from
+  completed fragments rather than a misleading early 100% estimate, a second
+  format restarts the bar, and the UI holds at 99% until the final file is
+  verified before showing 100%. Direct HTTPS DASH streams are preferred over
+  slow/expiring HLS ones. Finally, a temporary `AURORAX_HOME` (tests or probes)
+  now also isolates the default download folder, so it cannot remove partial
+  fragments belonging to a running app in the real `~/Downloads/AuroraX`.

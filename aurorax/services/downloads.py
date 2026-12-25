@@ -23,18 +23,45 @@ from aurorax.services.ytdlp import YtDlpError, normalize_youtube_quality, ytdlp_
 log = logging.getLogger(__name__)
 
 _DOWNLOAD_KINDS = ("video", "video_only", "audio_only")
-# YouTube usually serves DASH video-only + audio-only streams, so request the
-# best H.264/AAC pair at each cap and let yt-dlp merge them into one MP4; the
-# trailing ``/best[height<=N]`` fallback still works when ffmpeg is absent.
+# YouTube serves DASH video-only + audio-only streams over HTTPS, plus some
+# fragmented HLS (``m3u8_native``) variants that yt-dlp orders first for
+# "best". HLS downloads are slow and can fail mid-way on expired/403 segments,
+# so prefer direct HTTPS streams first at each cap and let yt-dlp merge them
+# into one MP4. The remaining fallbacks still work for other clients/formats.
 _FORMAT_BY_QUALITY = {
-    "360p": "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best",
-    "480p": "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
-    "720p": "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
-    "1080p": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-    "best": "bestvideo+bestaudio/best",
+    "360p": (
+        "bestvideo[height<=360][ext=mp4][protocol=https]+bestaudio[ext=m4a][protocol=https]/"
+        "bestvideo[height<=360][protocol=https]+bestaudio[protocol=https]/"
+        "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/"
+        "bestvideo[height<=360]+bestaudio/best[height<=360]/best"
+    ),
+    "480p": (
+        "bestvideo[height<=480][ext=mp4][protocol=https]+bestaudio[ext=m4a][protocol=https]/"
+        "bestvideo[height<=480][protocol=https]+bestaudio[protocol=https]/"
+        "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/"
+        "bestvideo[height<=480]+bestaudio/best[height<=480]/best"
+    ),
+    "720p": (
+        "bestvideo[height<=720][ext=mp4][protocol=https]+bestaudio[ext=m4a][protocol=https]/"
+        "bestvideo[height<=720][protocol=https]+bestaudio[protocol=https]/"
+        "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/"
+        "bestvideo[height<=720]+bestaudio/best[height<=720]/best"
+    ),
+    "1080p": (
+        "bestvideo[height<=1080][ext=mp4][protocol=https]+bestaudio[ext=m4a][protocol=https]/"
+        "bestvideo[height<=1080][protocol=https]+bestaudio[protocol=https]/"
+        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/"
+        "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"
+    ),
+    "best": (
+        "bestvideo[protocol=https]+bestaudio[protocol=https]/"
+        "bestvideo+bestaudio/best"
+    ),
 }
 _FILENAME_TEMPLATE = "%(title).150B [%(id)s].%(ext)s"
 _PROGRESS_RE = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
+_FRAGMENT_RE = re.compile(r"\(frag\s+(\d+)/(\d+)\)")
+_DESTINATION_RE = re.compile(r"^\[download\]\s+Destination:")
 _CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
 _NICE = None if os.name == "nt" else shutil.which("nice")
 _TIMEOUT_S = 900
@@ -486,10 +513,28 @@ def download_youtube(
             if not line:
                 continue
             lines.append(line)
+            if _DESTINATION_RE.search(line):
+                # yt-dlp starts the next format/stream at 0%.
+                last_progress = -_PROGRESS_STEP
             match = _PROGRESS_RE.search(line)
             if match and on_progress is not None:
                 percent = float(match.group(1))
-                if percent - last_progress >= _PROGRESS_STEP or percent >= 100:
+                fragment = _FRAGMENT_RE.search(line)
+                if fragment:
+                    # Fragmented downloads initially estimate the total from
+                    # the first tiny fragment and can report bogus 100% (or a
+                    # fresh 0% revision) until more fragments arrive. The
+                    # completed-fragment count is stable and monotonic.
+                    index, total = int(fragment.group(1)), int(fragment.group(2))
+                    if total > 0:
+                        percent = index * 100.0 / total
+                # Never claim 100% while yt-dlp is still downloading or
+                # merging; the real 100% is emitted after the file is saved.
+                percent = max(0.0, min(99.0, percent))
+                if (
+                    percent - last_progress >= _PROGRESS_STEP
+                    or percent < last_progress - _PROGRESS_STEP
+                ):
                     last_progress = percent
                     on_progress(percent)
         code = process.wait(timeout=_TIMEOUT_S)
@@ -526,11 +571,15 @@ def download_youtube(
         candidate = Path(line.strip().strip('"'))
         if candidate.is_absolute() and candidate.is_file():
             clear_incomplete_downloads(target_dir)
+            if on_progress is not None:
+                on_progress(100.0)
             return candidate
     # Fallback: newest new file in the folder (or a matching previously downloaded one).
     new_files = _new_files(target_dir, before)
     if new_files:
         clear_incomplete_downloads(target_dir)
+        if on_progress is not None:
+            on_progress(100.0)
         return max(new_files, key=lambda path: path.stat().st_mtime)
     clear_incomplete_downloads(target_dir)
     raise YtDlpError("yt-dlp finished without producing a file.")

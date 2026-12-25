@@ -94,6 +94,9 @@ class MediaListView(ctk.CTkFrame):
         self._scrollregion: tuple[int, int, int, int] | None = None
         self._paint_after: str | None = None
         self._trunc_cache: dict[tuple, str] = {}
+        # Keep the currently painted row logos alive even if LogoService's LRU
+        # evicts a PhotoImage while it is still visible on the canvas.
+        self._painted_photos: list = []
         self._tip_after: str | None = None
         self._tip_window: tk.Toplevel | None = None
         self._tip_item: str | None = None
@@ -431,6 +434,7 @@ class MediaListView(ctk.CTkFrame):
             width = canvas.winfo_width() or 400
         except tk.TclError:
             return
+        self._painted_photos.clear()
         group_x = max(self._group_min_x, int(width * self._group_fraction))
         show_group = group_x > _TITLE_X + 120 and width - group_x > 40
         try:
@@ -518,6 +522,7 @@ class MediaListView(ctk.CTkFrame):
             )
             if self._logos is not None:
                 image = self._logos.photo(item, 24, self._on_logo_ready)
+                self._painted_photos.append(image)
                 canvas.create_image(_LOGO_X, y + _ROW_H / 2, image=image, anchor="w")
             text_colour = theme.ACCENT if index == self._current else theme.TEXT
             title = self._fit_text(item.title, title_font, title_max, self._trunc_cache, 12)

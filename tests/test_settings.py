@@ -143,11 +143,12 @@ def test_youtube_quality_and_mode_validation():
         assert Settings.from_dict({"youtube_search_mode": bad}).youtube_search_mode == "videos"
 
 
-def test_download_settings_defaults_and_validation():
+def test_download_settings_defaults_and_validation(tmp_path, monkeypatch):
     from pathlib import Path
 
     from aurorax.storage.settings import Settings
 
+    monkeypatch.delenv("AURORAX_HOME", raising=False)
     defaults = Settings()
     assert defaults.download_dir == ""
     assert defaults.download_quality_mode == "ask"
@@ -162,6 +163,20 @@ def test_download_settings_defaults_and_validation():
     assert custom.download_quality_mode == "youtube"
     bad = Settings.from_dict({"download_quality_mode": "nope"})
     assert bad.download_quality_mode == "ask"
+
+
+def test_default_download_folder_follows_aurorax_home(tmp_path, monkeypatch):
+    from aurorax.storage.settings import Settings
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path / "isolated"))
+    isolated = Settings()
+    assert isolated.effective_download_dir == (
+        tmp_path / "isolated" / "Downloads" / "AuroraX"
+    )
+    # An explicitly configured download folder is still honored.
+    custom_dir = tmp_path / "explicit-downloads"
+    explicit = Settings.from_dict({"download_dir": str(custom_dir)})
+    assert explicit.effective_download_dir == custom_dir
 
 
 def test_theme_mode_validation():

@@ -113,6 +113,7 @@ class VideoView(ctk.CTkFrame):
         self._art = GifAnimation(resource_dir() / "gif" / "music.gif", self._art_label)
         self._art_visible = False
         self._logo_label = tk.Label(self, image="", bg="black", bd=0)
+        self._logo_image = None
         self._idle_frame = tk.Frame(self.surface, bg="black", bd=0, highlightthickness=0)
         self._idle_mark = tk.Label(
             self._idle_frame, text="\u25b6", bg="black", fg=theme.ACCENT,
@@ -176,8 +177,10 @@ class VideoView(ctk.CTkFrame):
     def show_logo(self, image) -> None:
         """Show a channel logo in the picture area (used for audio streams)."""
         if image is None:
+            self._logo_image = None
             self._logo_label.place_forget()
             return
+        self._logo_image = image
         self._logo_label.configure(image=image)
         self._logo_label.place(in_=self.surface, relx=0.5, rely=0.5, anchor="center")
         self._logo_label.lift()
@@ -258,6 +261,7 @@ class VideoView(ctk.CTkFrame):
                 self._fs_tick_id = None
             if self._overlay_window is not None:
                 self._overlay_window.withdraw()
+                self._release_overlay_focus()
                 self._set_overlay_alpha(1.0)
             self._set_pointer_visible(True)
             self._overlay_visible = False
@@ -270,6 +274,30 @@ class VideoView(ctk.CTkFrame):
                 bar.refresh()
             except tk.TclError:
                 pass
+
+    def _release_overlay_focus(self, window=None) -> None:
+        """Return keyboard focus to the main window after hiding the overlay.
+
+        The full-screen controls live in a separate override-redirect toplevel
+        which takes focus when clicked. Withdrawing/destroying it while it
+        still owns X focus leaves keyboard events going nowhere, so shortcuts
+        appear dead until a later click lands on the main window.
+        """
+        if window is None:
+            window = self._overlay_window
+        if window is None:
+            return
+        try:
+            focused = self.focus_get()
+            focused_window = focused.winfo_toplevel() if focused is not None else None
+        except (tk.TclError, KeyError, AttributeError):
+            return
+        if focused_window is not window:
+            return
+        try:
+            self.winfo_toplevel().focus_set()
+        except tk.TclError:
+            pass
 
     def _schedule_fs_tick(self) -> None:
         if self._fullscreen and self._fs_tick_id is None:
@@ -345,6 +373,7 @@ class VideoView(ctk.CTkFrame):
         self._set_overlay_alpha(self._fade_level)
         if self._fade_level <= 0:
             self._overlay_window.withdraw()
+            self._release_overlay_focus()
             self._overlay_visible = False
             self._fade_after = None
             self._set_pointer_visible(False)
@@ -489,6 +518,7 @@ class VideoView(ctk.CTkFrame):
                 except tk.TclError:
                     pass
         if window is not None:
+            self._release_overlay_focus(window)
             try:
                 window.destroy()
             except tk.TclError:

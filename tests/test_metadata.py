@@ -73,6 +73,25 @@ def wrap_ts(blob: bytes) -> bytes:
     return b"".join(packets)
 
 
+def test_clean_stream_title_decodes_radio105_tilde_metadata():
+    from aurorax.core.metadata import track_search_query
+
+    # Radio 105 publishes "Title~Artist~~Year~ISRC~Seconds~Start~End~Station~…"
+    # in icy-title. The raw tag must never leak into the UI/search query.
+    raw = "Auto Blu~Shiva ft. Effeil 65~~2020~ITB001234567~241~1718000000~1718000241~Radio 105~"
+    assert clean_stream_title(raw) == "Shiva ft. Effeil 65 - Auto Blu"
+    assert extract_stream_title({"icy-title": raw}) == "Shiva ft. Effeil 65 - Auto Blu"
+    assert track_search_query(raw, "Radio 105", is_audio=True) == (
+        "Shiva ft. Effeil 65 - Auto Blu"
+    )
+    # Artist already contained in the title is not duplicated.
+    assert clean_stream_title("Shiva~Shiva~~2024~ISRC~1~2~3~105~") == "Shiva"
+    # Empty leading fields (the Trap feed during links/ads) mean no song.
+    assert clean_stream_title("~~~2020~ITB001234567~241~1718000000~1718000241~105~Trap~") == ""
+    # Normal short titles are untouched.
+    assert clean_stream_title("Simple Song") == "Simple Song"
+
+
 def test_extract_embedded_rtl_song_info_from_id3_and_ts():
     song = json.dumps({
         "songInfo": {

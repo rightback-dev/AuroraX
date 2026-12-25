@@ -172,6 +172,7 @@ class App(ctk.CTk):
         self._download_queue_path = queue_path
         self._download_seq = 0
         self._focus_after: str | None = None
+        self._shortcut_overlay = None
         self._app_focused = True
         self._pump_id: str | None = None
         self._theme_poll_id: str | None = None
@@ -224,9 +225,13 @@ class App(ctk.CTk):
 
         brand = ctk.CTkFrame(header, fg_color="transparent")
         brand.grid(row=0, column=0, padx=(16, 10), pady=10, sticky="w")
+        brand_image = self.logos.app_icon(32)
         self.brand_logo = tk.Label(
-            brand, image=self.logos.app_icon(32), bg=theme.SURFACE, bd=0,
+            brand, image=brand_image, bg=theme.SURFACE, bd=0,
         )
+        # Keep a widget-local reference: LogoService's cache is an LRU, so an
+        # evicted PhotoImage would otherwise be GC'd and blank this label.
+        self.brand_logo.image = brand_image
         self.brand_logo.pack(side="left", padx=(0, 10))
         ctk.CTkLabel(
             brand, text="Aurora", font=theme.font(18, "bold"), text_color=theme.TEXT,
@@ -337,7 +342,8 @@ class App(ctk.CTk):
             elif os.name == "posix":
                 icon_path = config.resource_dir() / "icons" / "app_posix.png"
                 if icon_path.is_file():
-                    self.iconphoto(False, ImageTk.PhotoImage(file=icon_path))
+                    self._window_icon = ImageTk.PhotoImage(file=icon_path)
+                    self.iconphoto(False, self._window_icon)
         except Exception:  # noqa: BLE001 - a missing/bad icon must never stop the app
             log.debug("could not set the window icon", exc_info=True)
 
@@ -736,13 +742,17 @@ class App(ctk.CTk):
                 self.header_subtitle.set_text(f"{self.header_subtitle.full_text}  ·  {notice}")
                 self.header_subtitle.configure(text_color=theme.ACCENT)
             self.title(f"{stream_title or current.title} — {config.APP_NAME}")
-            self.header_logo.configure(image=self.logos.photo(current, 40, lambda _p: self._refresh_header()))
+            image = self.logos.photo(current, 40, lambda _p: self._refresh_header())
+            self.header_logo.configure(image=image)
+            self.header_logo.image = image
             self._set_header_favorite(self.history.is_favorite(current.uri))
         else:
             self.header_title.set_text("Nothing playing")
             self.header_subtitle.set_text("Ready for playback")
             self.header_subtitle.configure(text_color=theme.TEXT_MUTED)
-            self.header_logo.configure(image=self.logos.app_icon(40))
+            image = self.logos.app_icon(40)
+            self.header_logo.configure(image=image)
+            self.header_logo.image = image
             self._set_header_favorite(False)
 
     def _set_header_favorite(self, favourite: bool) -> None:
@@ -1562,6 +1572,10 @@ class App(ctk.CTk):
                 history=self.history, on_favorite_changed=self._on_favorite_changed,
                 logos=self.logos,
             )
+            overlay = getattr(self.video_view, "_overlay_window", None)
+            if overlay is not None and overlay is not self._shortcut_overlay:
+                self._bind_shortcut_keys(overlay)
+                self._shortcut_overlay = overlay
 
     def _exit_player_fullscreen(self) -> None:
         if not self._player_fullscreen:
@@ -1665,24 +1679,32 @@ class App(ctk.CTk):
         self.bind_all("<ButtonPress-1>", self._on_any_click, add="+")
         self.bind("<FocusIn>", self._on_focus_change, add="+")
         self.bind("<FocusOut>", self._on_focus_change, add="+")
-        self.bind("<space>", lambda e: self._key(e, self.controller.toggle_pause))
-        self.bind("<Left>", lambda e: self._key(e, lambda: self.controller.seek_by(-self.settings.seek_step)))
-        self.bind("<Right>", lambda e: self._key(e, lambda: self.controller.seek_by(self.settings.seek_step)))
-        self.bind("<Shift-Left>", lambda e: self._key(e, lambda: self.controller.seek_by(-self.settings.seek_step_long)))
-        self.bind("<Shift-Right>", lambda e: self._key(e, lambda: self.controller.seek_by(self.settings.seek_step_long)))
-        self.bind("<Control-Up>", lambda e: self._key(e, lambda: self.controller.set_volume(self.controller.volume + 5)))
-        self.bind("<Control-Down>", lambda e: self._key(e, lambda: self.controller.set_volume(self.controller.volume - 5)))
-        self.bind("m", lambda e: self._key(e, self.controller.toggle_mute))
-        self.bind("q", lambda e: self._key(e, self._open_queue))
-        self.bind("Q", lambda e: self._key(e, self._open_queue))
-        self.bind("f", lambda e: self._key(e, self._toggle_player_fullscreen))
-        self.bind("F", lambda e: self._key(e, self._toggle_player_fullscreen))
-        self.bind("<F11>", lambda _e: self._toggle_player_fullscreen())
-        self.bind("<Escape>", lambda _e: self._exit_player_fullscreen())
+        self._bind_shortcut_keys(self)
+
+    def _bind_shortcut_keys(self, target) -> None:
+        """Bind playback shortcuts on a toplevel that can own keyboard focus.
+
+        Root bindings cover every child in the main window; the full-screen
+        controls live in their own toplevel, so they need the same bindings.
+        """
+        target.bind("<space>", lambda e: self._key(e, self.controller.toggle_pause))
+        target.bind("<Left>", lambda e: self._key(e, lambda: self.controller.seek_by(-self.settings.seek_step)))
+        target.bind("<Right>", lambda e: self._key(e, lambda: self.controller.seek_by(self.settings.seek_step)))
+        target.bind("<Shift-Left>", lambda e: self._key(e, lambda: self.controller.seek_by(-self.settings.seek_step_long)))
+        target.bind("<Shift-Right>", lambda e: self._key(e, lambda: self.controller.seek_by(self.settings.seek_step_long)))
+        target.bind("<Control-Up>", lambda e: self._key(e, lambda: self.controller.set_volume(self.controller.volume + 5)))
+        target.bind("<Control-Down>", lambda e: self._key(e, lambda: self.controller.set_volume(self.controller.volume - 5)))
+        target.bind("m", lambda e: self._key(e, self.controller.toggle_mute))
+        target.bind("q", lambda e: self._key(e, self._open_queue))
+        target.bind("Q", lambda e: self._key(e, self._open_queue))
+        target.bind("f", lambda e: self._key(e, self._toggle_player_fullscreen))
+        target.bind("F", lambda e: self._key(e, self._toggle_player_fullscreen))
+        target.bind("<F11>", lambda _e: self._toggle_player_fullscreen())
+        target.bind("<Escape>", lambda _e: self._exit_player_fullscreen())
         for index, (name, _glyph, _hint) in enumerate(SECTIONS, start=1):
-            self.bind(f"<Alt-KeyPress-{index}>", lambda _e, n=name: self._select_section(n))
-        self.bind("<Control-f>", lambda e: self._key(e, self._focus_search))
-        self.bind("<Control-Shift-M>", lambda e: self._key(e, self._toggle_mini_mode))
+            target.bind(f"<Alt-KeyPress-{index}>", lambda _e, n=name: self._select_section(n))
+        target.bind("<Control-f>", lambda e: self._key(e, self._focus_search))
+        target.bind("<Control-Shift-M>", lambda e: self._key(e, self._toggle_mini_mode))
 
     @classmethod
     def _key(cls, event, action) -> None:

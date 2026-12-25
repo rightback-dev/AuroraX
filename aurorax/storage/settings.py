@@ -12,6 +12,7 @@ import os
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
+from aurorax import config
 from aurorax.core.models import RepeatMode
 from aurorax.storage.fileio import atomic_write_text
 
@@ -81,10 +82,14 @@ class Settings:
 
     @property
     def effective_download_dir(self) -> Path:
-        """Folder where downloaded videos are saved (defaults to ~/Downloads/AuroraX)."""
+        """Folder where downloaded videos are saved (defaults to ~/Downloads/AuroraX).
+
+        With ``AURORAX_HOME`` set, the default lives inside that isolated home so
+        tests and probes never clean up or write into the real Downloads folder.
+        """
         if self.download_dir.strip():
             return Path(self.download_dir.strip()).expanduser()
-        return Path.home() / "Downloads" / "AuroraX"
+        return config.downloads_dir()
 
     @classmethod
     def from_dict(cls, data: dict) -> "Settings":

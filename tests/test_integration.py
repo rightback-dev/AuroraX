@@ -2224,3 +2224,183 @@ def test_tv_filter_placeholders_survive_initial_load(tmp_path, monkeypatch):
     finally:
         app._on_close()
         gc.unfreeze()
+
+
+def test_brand_header_video_and_list_logos_survive_cache_eviction(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        brand = app.brand_logo.image
+        header = app.header_logo.image
+        assert brand is not None and brand.width() == 32
+        assert header is not None and header.width() == 40
+        assert str(app.brand_logo.cget("image")) == str(brand)
+        assert str(app.header_logo.cget("image")) == str(header)
+
+        view = app.video_view
+        video_logo = app.logos._placeholder("Video", 96)
+        view.show_logo(video_logo)
+        assert view._logo_image is video_logo
+
+        list_view = app.playlist_panel.list_view
+        list_view.set_items([
+            MediaItem(uri=f"/music/{name}.mp3", title=f"Track {name}", kind=MediaKind.AUDIO)
+            for name in ("A", "B")
+        ])
+        app.update_idletasks()
+        app.update()
+        list_view._paint()
+        painted = list(list_view._painted_photos)
+        assert painted
+
+        # Force LogoService's LRU to drop every image cached so far.
+        app.logos._max_photos = 1
+        for letter in "WXYZ":
+            app.logos._placeholder(letter, 24)
+        gc.collect()
+
+        # Every live widget/canvas still owns a valid Tk image reference.
+        assert app.brand_logo.image is brand
+        assert str(app.brand_logo.cget("image")) == str(brand)
+        assert brand.width() == 32
+        assert app.header_logo.image is header
+        assert str(app.header_logo.cget("image")) == str(header)
+        assert header.width() == 40
+        assert view._logo_image is video_logo
+        assert str(view._logo_label.cget("image")) == str(video_logo)
+        assert video_logo.width() == 96
+        assert list_view._painted_photos == painted
+        assert all(photo.width() > 0 for photo in painted)
+
+        view.show_logo(None)
+        assert view._logo_image is None
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_fullscreen_overlay_shortcuts_and_focus_return(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        app._toggle_player_fullscreen()
+        app.update_idletasks()
+        app.update()
+        view = app.video_view
+        overlay = view._overlay_window
+        assert overlay is not None
+        assert app._shortcut_overlay is overlay
+        for sequence in ("<space>", "<Left>", "<Right>", "m", "q", "f", "F", "<F11>", "<Escape>"):
+            assert overlay.bind(sequence), sequence
+
+        # The overlay toplevel owns focus during full screen, so it has its own
+        # shortcut bindings instead of relying on root-only bindings.
+        muted = app.controller.muted
+        overlay.event_generate("m")
+        app.update()
+        assert app.controller.muted is not muted
+
+        # Hiding/exiting while the overlay owns focus returns focus to the main
+        # window so shortcuts keep working without an extra click.
+        focus_calls = []
+        monkeypatch.setattr(view, "focus_get", lambda: overlay)
+        monkeypatch.setattr(app, "focus_set", lambda: focus_calls.append("main"))
+        overlay.event_generate("<Escape>")
+        app.update()
+        assert app._player_fullscreen is False
+        assert focus_calls == ["main"]
+
+        # The auto-hide fade path releases focus too.
+        app._toggle_player_fullscreen()
+        app.update_idletasks()
+        app.update()
+        focus_calls.clear()
+        view._overlay_visible = True
+        view._fade_level = 0.05
+        view._fade_step()
+        app.update_idletasks()
+        assert view._overlay_visible is False
+        assert focus_calls == ["main"]
+        app._exit_player_fullscreen()
+        app.update_idletasks()
+
+        # Destroying the overlay during shutdown also hands focus back.
+        overlay2 = view._overlay_window
+        assert overlay2 is not None
+        monkeypatch.setattr(view, "focus_get", lambda: overlay2)
+        focus_calls.clear()
+        view.shutdown()
+        assert focus_calls == ["main"]
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_temp_aurorax_home_does_not_clean_real_downloads(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    real_home = tmp_path / "real-home"
+    real_incomplete = real_home / "Downloads" / "AuroraX" / ".incomplete"
+    real_incomplete.mkdir(parents=True)
+    active_partial = real_incomplete / "Active [abc12345678].f137.mp4.part"
+    active_partial.write_bytes(b"active live download")
+
+    isolated_home = tmp_path / "isolated-home"
+    isolated_incomplete = isolated_home / "Downloads" / "AuroraX" / ".incomplete"
+    isolated_incomplete.mkdir(parents=True)
+    orphan = isolated_incomplete / "Orphan.part"
+    orphan.write_bytes(b"orphan")
+    monkeypatch.setenv("HOME", str(real_home))
+    monkeypatch.setenv("AURORAX_HOME", str(isolated_home))
+
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        # Temp-home launches (tests/probes) stay isolated from the live user's
+        # Downloads folder; startup cleanup only touches the isolated default.
+        assert app.settings.effective_download_dir == (
+            isolated_home / "Downloads" / "AuroraX"
+        )
+        assert active_partial.read_bytes() == b"active live download"
+        assert not orphan.exists()
+    finally:
+        app._on_close()
+        gc.unfreeze()

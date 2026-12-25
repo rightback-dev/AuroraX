@@ -127,6 +127,33 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
 
 ### Fixed
+- **Header, list and player logos no longer vanish** when the logo cache evicts
+  an entry: widgets/canvas rows keep local references to their live
+  `PhotoImage`, so LRU eviction and garbage collection can no longer blank the
+  AuroraX brand mark, header artwork, list channel logos or audio-stream logo.
+- **Keyboard shortcuts work in full screen** while the auto-hiding controls own
+  focus. The overlay toplevel receives the same shortcut bindings as the main
+  window, and withdrawing, fading out, exiting full screen or destroying the
+  overlay returns focus to the main window instead of leaving key events
+  stranded until an extra click.
+- **Radio/TV now-playing text matches the tuned station**: Radio 105's
+  tilde-delimited ICY metadata (`Title~Artist~~Year~ISRC~…`, including empty
+  Trap slots) is decoded into a clean `Artist - Title` for display/search, and
+  station identity matching is exact so separate channels such as Radio Italia
+  Cina TV/Trend and RTL 102.5 Traffic/+ Plus/Best no longer borrow the main
+  station's song provider.
+- **Download progress no longer sticks at 100% before the file appears**:
+  fragmented HLS progress uses the completed fragment count instead of a bogus
+  early 100% estimate, progress drops/resets when yt-dlp starts a second
+  format, streaming progress is capped at 99% until the saved file is verified
+  and then emits 100%, and direct HTTPS DASH video+audio formats are preferred
+  over slow/fragile HLS variants.
+- **Downloads no longer fail near completion from stray partial cleanup**:
+  when `AURORAX_HOME` is set (tests/probes/portable runs), the default download
+  folder is isolated inside that home instead of pointing at the real
+  `~/Downloads/AuroraX`, so startup cleanup can never delete an active live
+  download's `.incomplete` fragments; explicit download-folder settings remain
+  honored.
 - **Interrupted downloads** no longer start over or leave stray files behind:
   closing the app preserves the active job's partial files under
   `downloads/.incomplete/` and restores the full queue on the next launch

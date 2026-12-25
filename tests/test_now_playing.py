@@ -53,6 +53,50 @@ def test_detect_station_matches_supported_broadcasters():
     assert detect_station(local) is None
 
 
+def test_detect_station_ignores_distinct_channels_with_similar_names():
+    # These are separate channels in the bundled IPTV list with their own
+    # music; attaching the main station's provider would show the wrong song.
+    false_positives = [
+        MediaItem.from_uri(
+            "https://585b674743bbb.streamlock.net/9054/9054/playlist.m3u8",
+            "Radio Italia Cina Tv",
+        ),
+        MediaItem.from_uri(
+            "https://radioitalia-samsungitaly.amagi.tv/playlist.m3u8",
+            "Radio Italia Trend",
+        ),
+        MediaItem.from_uri(
+            "https://stream.example/radioitalia-trend/live.m3u8",
+            "Channel 99",
+        ),
+        MediaItem.from_uri(
+            "https://dd782ed59e2a4e86aabf6fc508674b59.msvdn.net/live/S38122967/2lyQRIAAGgRR/playlist.m3u8",
+            "RTL 102.5 Traffic",
+        ),
+        MediaItem.from_uri(
+            "https://streamcdng14-dd782ed59e2a4e86aabf6fc508674b59.msvdn.net/live/S82929343/cAcsSu4Wecc5/chunklist_b5256000.m3u8",
+            "RTL 102.5 + Plus",
+        ),
+        MediaItem.from_uri(
+            "https://stream.example/rtl-1025-best/live.m3u8",
+            "RTL 102.5 Best",
+        ),
+    ]
+    for item in false_positives:
+        assert detect_station(item) is None, item.title
+
+    # Main station identities still resolve from title or URL identity.
+    assert detect_station(MediaItem.from_uri(
+        "https://stream.example/tv", "RadioItaliaTV",
+    )) == "radioitalia"
+    assert detect_station(MediaItem.from_uri(
+        "https://stream.example/rtl-1025", "Channel 42",
+    )) == "rtl"
+    assert detect_station(MediaItem.from_uri(
+        "https://stream.example/live", "RTL 102.5",
+    )) == "rtl"
+
+
 def test_radioitalia_provider_reads_onair_json_and_caches():
     now = 1_800_000_000.0
     clock = [now]
