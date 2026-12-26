@@ -155,8 +155,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
   playlist-only **Save** / **Saved playlists** buttons stay on their own row.
 - Keyboard shortcuts dialog is now scrollable with a capped height.
 - Empty or invalid working-playlist snapshots are ignored defensively on startup.
+- **README screenshots refreshed** at 1280×780 from the current interface:
+  YouTube Playlists, Recent (with resume badges), the centred Settings dialog
+  including the Appearance **Theme** control, and the **Light** theme. The new
+  captures show the rounded workspace and player cards.
 
 ### Fixed
+- **Downloads toolbar favourite button no longer clipped**: the toolbar uses
+  4 px outer padding and 2 px gaps (none after the final button), so the
+  icon-only favourite star fits fully inside the Downloads panel card with its
+  full requested width. The toolbar buttons are exposed on `DownloadsPanel`
+  (`btn_open`, `btn_remove`, `btn_clear`, `btn_star`) and covered by an
+  integration check that every button renders at least its requested width
+  inside the panel.
 - **Rounded corners on the right-side content card are visible**: the
   transparent content wrapper inside `LibrarySidebar` now has a small inset, so
   its rectangular panel children no longer paint over the outer card's

@@ -549,6 +549,47 @@ def test_playlist_icons_and_download_all_spacing(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
+def test_downloads_toolbar_favourite_button_is_not_clipped(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        app._select_section("Downloads")
+        app.update_idletasks()
+        app.update()
+        panel = app.downloads_panel
+        assert panel.btn_open.cget("text") == "Open Folder"
+        assert panel.btn_remove.cget("text") == "Remove"
+        assert panel.btn_clear.cget("text") == "Clear"
+        buttons = (
+            panel.btn_open, panel.btn_remove, panel.btn_clear, panel.btn_star,
+        )
+        for button in buttons:
+            assert button.winfo_width() >= button.winfo_reqwidth()
+            assert (
+                button.winfo_rootx() + button.winfo_width()
+                <= panel.winfo_rootx() + panel.winfo_width()
+            )
+        assert panel.btn_star.winfo_width() >= panel.btn_star.winfo_reqwidth()
+        assert panel.btn_star.winfo_rootx() > panel.btn_clear.winfo_rootx()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_playlist_and_youtube_activity_persist_before_close(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

@@ -50,15 +50,23 @@ class DownloadsPanel(ctk.CTkFrame):
         self.grid_columnconfigure(0, weight=1)
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
-        toolbar.grid(row=0, column=0, sticky="ew", padx=(8, 8), pady=(10, 4))
-        self._tool(toolbar, "Open Folder", "folder", self._open_folder, kind="primary",
-                   tooltip="Open the downloads folder in your file manager")
-        self._tool(toolbar, "Remove", "remove", self._remove_selected,
-                   tooltip="Delete selected download(s) from disk")
-        self._tool(toolbar, "Clear", "trash", self._clear, kind="danger",
-                   tooltip="Delete all downloaded files")
-        self._tool(toolbar, "", "star", self._star_selected,
-                   tooltip="Add selected download(s) to Favorites")
+        toolbar.grid(row=0, column=0, sticky="ew", padx=(4, 4), pady=(10, 4))
+        self.btn_open = self._tool(
+            toolbar, "Open Folder", "folder", self._open_folder, kind="primary",
+            tooltip="Open the downloads folder in your file manager",
+        )
+        self.btn_remove = self._tool(
+            toolbar, "Remove", "remove", self._remove_selected,
+            tooltip="Delete selected download(s) from disk",
+        )
+        self.btn_clear = self._tool(
+            toolbar, "Clear", "trash", self._clear, kind="danger",
+            tooltip="Delete all downloaded files",
+        )
+        self.btn_star = self._tool(
+            toolbar, "", "star", self._star_selected, gap=0,
+            tooltip="Add selected download(s) to Favorites",
+        )
 
         self.progress_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.progress_frame.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
@@ -173,12 +181,12 @@ class DownloadsPanel(ctk.CTkFrame):
             self.progress_frame.grid_remove()
 
     def _tool(self, parent, text: str, icon: str, command, *, kind: str = "secondary",
-              tooltip: str | None = None) -> ctk.CTkButton:
+              tooltip: str | None = None, gap: int = 2) -> ctk.CTkButton:
         button = tool_button(
             parent, self._icons, label=text, icon=icon, command=command,
             kind=kind, tooltip_text=tooltip or text or None,
         )
-        button.pack(side="left", padx=(0, 4))
+        button.pack(side="left", padx=(0, gap))
         return button
 
     def refresh(self) -> None:

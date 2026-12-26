@@ -1305,3 +1305,22 @@ stay inside the rounded card. Fullscreen and mini mode use `corner_radius=0`,
 normal layout restores the inset and rounded clip. Clipping is scheduled on
 idle after configure/resize events with a cached signature so repeated X11 calls
 are avoided.
+
+### 11.12 Downloads star button fit and refreshed README screenshots
+
+The Downloads toolbar had four controls — **Open Folder**, **Remove**,
+**Clear** and the icon-only favourite star — packed into a panel that became
+narrower once the right-side card was inset and rounded. Its toolbar requested
+359 px inside a 346 px content area, so Tk compressed the star button from its
+requested 46 px down to 33 px and clipped it at the right edge. The outer
+toolbar padding was reduced from 8 px to 4 px, gaps between buttons from 4 px to
+2 px, and the gap after the last button removed, leaving the toolbar fitting in
+349 px. The four buttons are now stored as `btn_open`, `btn_remove`, `btn_clear`
+and `btn_star` so an integration test can verify each renders at least its
+requested width and stays inside the panel card.
+
+The README screenshots were also regenerated at 1280×780 from isolated demo
+data (`AURORAX_HOME` in a temporary folder) using the current rounded cards and
+player: YouTube Playlists in the dark theme, the Recent tab with resume badges,
+the centred Settings dialog scrolled to the **Appearance → Theme** control, and
+the same workspace in the **Light** theme.
