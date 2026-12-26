@@ -15,12 +15,12 @@
 A lightweight, cross-platform media player for local audio/video, playlists,
 and IPTV / internet radio streams (M3U / M3U8), all in one small app.
 
-![AuroraX YouTube Playlists tab with playlist results and saved playlists](docs/screenshots/youtube.png)
+![AuroraX YouTube Playlists tab with playlist results and live playback](docs/screenshots/youtube.png)
 
 *AuroraX in its dark theme, browsing YouTube playlists with thumbnails,
-channel names, video counts, the 1–100 result stepper, the Play all / Add /
-Star / Download and Watch Later toolbar buttons, and the quality selector.
-Screenshots use demo data.*
+channel names, the 1–100 result stepper, the Play all / Add / Star / Download
+and Watch Later toolbar buttons, and the quality selector — with RTL 102.5
+playing and the current song title in the header.*
 
 ## Features
 - Clean three-column workspace: a grouped navigation sidebar (collapses to a
@@ -226,9 +226,9 @@ full suite (on `xvfb` with `libmpv2`) for Python 3.10 and 3.12. See
 
 ![AuroraX Recent tab with resume badges](docs/screenshots/recent.png)
 
-*The Recent tab shows `4:55 / 23:40` badges for local files and YouTube videos
-that can be resumed; live TV and radio channels never show one. Right-click a
-row to start it from the beginning.*
+*The Recent tab shows `4:55 / 2:46:40` and `1:13:55 / 39:00` badges for local
+files and YouTube videos that can be resumed; live TV and radio channels never
+show one. Right-click a row to start it from the beginning.*
 
 ![AuroraX Settings dialog](docs/screenshots/settings.png)
 
@@ -236,8 +236,8 @@ row to start it from the beginning.*
 
 ![AuroraX in the light theme](docs/screenshots/light.png)
 
-*AuroraX in the **Light** theme; switch between Dark, Light and System in
-Settings → Appearance.*
+*AuroraX in the **Light** theme with the TV tab and a live DW broadcast; switch
+between Dark, Light and System in Settings → Appearance.*
 
 See `docs/ARCHITECTURE.md` for how the pieces fit together, and
 `docs/CHANGES_EXPLAINED.md` for a beginner-friendly walkthrough of the YouTube
