@@ -1337,3 +1337,22 @@ before falling back to the existing natural order for non-episode media. The
 newly downloaded episodes use zero-padded `S02E30 - Title [id].mp4` names so
 their order also matches the rest of the season in the Folder tab; existing
 files keep their names, so no history, favourite or resume records move.
+
+### 11.14 Reorder the Downloads tab by dragging
+
+The **Downloads** tab now supports moving rows up and down with the mouse or
+keyboard, just like the Playlist and Favorites lists:
+
+- Drag any row to a new position, or select it and use **Move Up / Move Down**
+  (`Alt+↑/↓`); the moved row stays selected. This works for files in the
+  downloads root as well as files inside playlist subfolders.
+- The custom order is saved per downloads folder in
+  `data/download_order.json` as relative paths, so it survives refreshing,
+  renaming and app restarts. Renaming a file updates its saved entry in place.
+- Files downloaded later appear at the top in the normal newest-first order,
+  while the already-arranged files keep their relative order below them.
+  The refresh-icon button in the reorder bar forgets the custom order and
+  restores the default newest-first listing.
+- Files deleted outside or inside AuroraX are simply skipped when applying the
+  saved order; the JSON is written atomically and corrupt state is moved aside
+  like the other persisted stores.

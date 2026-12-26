@@ -22,6 +22,7 @@ aurorax/
                              + playback_positions (schema v4); rename_local_item()
                              moves records with a renamed download
     playlist_state.py        JSON snapshot of the working playlist + resume point
+    download_order.py        JSON manual row order per downloads folder
     download_queue.py        atomic JSON snapshot of unfinished YouTube downloads;
                              defensive load + corrupt-file quarantine
   services/
@@ -205,7 +206,12 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   `data/playlist.json` (`storage/playlist_state.py`) on close and are restored on
   startup; `PlayerController.set_resume()` seeks when that item is next played.
   Favourite order is stored in SQLite via `HistoryStore.set_favorites_order()`
-  (re-stamping `added`, no schema bump). Playback positions live in the v4
+  (re-stamping `added`, no schema bump). Downloads tab order is stored per
+  downloads folder as relative paths in `data/download_order.json` through
+  `storage/download_order.py`: refresh places new files on top (newest first),
+  then existing files in the saved order, ignoring deleted entries; renames
+  update the saved path in place, and the reset button clears the folder's
+  saved order. Playback positions live in the v4
   `playback_positions` table keyed by `core/metadata.resume_key()` (canonical
   YouTube video ID or raw URI); `core/models.is_resumable()` restricts resuming
   to finite-duration, non-EPG, non-radio items and `PlayerController` throttles
@@ -280,6 +286,12 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   download artefacts, and confirms deletions on the Tk thread. It also scans
   one level of non-hidden playlist subfolders, sets each nested item's `group`
   to its folder name, and removes empty playlist folders after deletions.
+  `DownloadsPanel` passes `on_reorder=self._reorder` to `MediaListView` and
+  exposes Move Up / Down plus a reset button in its reorder bar: drag or
+  keyboard moves save the full visible folder order relative to the downloads
+  root through `DownloadOrderStore`, refresh merges newly found files at the
+  top and stale entries are ignored. Renaming a file rewrites its stored order
+  entry in place so it does not jump to the top.
   Startup cleanup walks direct child folders too (clearing orphaned
   `.incomplete/` and temporary files while skipping folders still referenced
   by a saved download queue). It wires `on_rename` from

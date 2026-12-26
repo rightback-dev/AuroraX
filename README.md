@@ -57,7 +57,9 @@ Screenshots use demo data.*
   one at a time in a queue, with pause/resume and cancel controls), and
   manage saved files in the **Downloads** tab (with video thumbnails in the
   list): play, search, Open Folder, **Rename** (right-click or `F2`, keeping
-  the file extension), Remove / Clear with confirmation, Add to Playlist and
+  the file extension), reorder by dragging rows or with **Move Up / Down**
+  (`Alt+↑/↓`, persisted per downloads folder, with a reset button for
+  newest-first order), Remove / Clear with confirmation, Add to Playlist and
   Star. **Download all** on YouTube playlists saves each playlist's videos
   into a subfolder named after the playlist inside the downloads folder, and
   the Downloads tab groups those files by playlist folder. Interrupted downloads are **resumable**: closing the app stops the
@@ -144,7 +146,7 @@ Screenshots use demo data.*
 | `Delete`, `S`, `A` | Remove, star, or add selected row(s) to Playlist |
 | `F2` | Rename the selected download (extension preserved) |
 | Right-click | Context menu (Add, Star, Save for Later, Copy link, Download video / Download all, Rename, Remove) |
-| `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist or Favorites |
+| `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist, Favorites, Downloads or Up Next queue |
 | `Q` | Open the Up Next queue |
 | `Ctrl+Shift+M` | Toggle the mini player |
 | Drop files / links | Add media, M3U or stream URLs to the Playlist |

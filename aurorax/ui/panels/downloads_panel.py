@@ -11,8 +11,10 @@ from pathlib import Path
 
 import customtkinter as ctk
 
+from aurorax import config
 from aurorax.config import MEDIA_EXTS
 from aurorax.core.models import MediaItem
+from aurorax.core.play_queue import move_item
 from aurorax.services.controller import PlayerController
 from aurorax.services.downloads import (
     is_partial_download,
@@ -20,6 +22,7 @@ from aurorax.services.downloads import (
     thumbnail_url_for_filename,
 )
 from aurorax.services.logos import LogoService
+from aurorax.storage.download_order import DownloadOrderStore
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.settings import Settings
 from aurorax.ui import dialogs, theme
@@ -36,6 +39,7 @@ class DownloadsPanel(ctk.CTkFrame):
         self, master, controller: PlayerController, settings: Settings,
         history: HistoryStore, logos: LogoService, *, on_add_to_playlist=None,
         icons: dict | None = None, on_pause_download=None, on_cancel_download=None,
+        order_store: DownloadOrderStore | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._c = controller
@@ -45,8 +49,11 @@ class DownloadsPanel(ctk.CTkFrame):
         self._icons = icons or get_icons()
         self._on_pause_download = on_pause_download
         self._on_cancel_download = on_cancel_download
+        self._order_store = order_store or DownloadOrderStore(
+            config.data_dir() / "download_order.json"
+        )
 
-        self.grid_rowconfigure(2, weight=1)
+        self.grid_rowconfigure(3, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
@@ -68,17 +75,46 @@ class DownloadsPanel(ctk.CTkFrame):
             tooltip="Add selected download(s) to Favorites",
         )
 
+        reorder_bar = ctk.CTkFrame(self, fg_color="transparent")
+        reorder_bar.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
+        ctk.CTkLabel(
+            reorder_bar, text="Move", anchor="w", font=theme.font(10, "bold"),
+            text_color=theme.TEXT_DIM,
+        ).pack(side="left", padx=(3, 6))
+        self.btn_up = tool_button(
+            reorder_bar, self._icons, label="Up", icon="up",
+            command=lambda: self._move_selected(-1), height=30,
+            tooltip_text="Move the selected download up (Alt+↑); drag rows to reorder",
+        )
+        self.btn_up.pack(side="left", padx=(0, 4))
+        self.btn_down = tool_button(
+            reorder_bar, self._icons, label="Down", icon="down",
+            command=lambda: self._move_selected(1), height=30,
+            tooltip_text="Move the selected download down (Alt+↓); drag rows to reorder",
+        )
+        self.btn_down.pack(side="left", padx=(0, 4))
+        ctk.CTkLabel(
+            reorder_bar, text="or drag rows", anchor="w",
+            font=theme.font(10), text_color=theme.TEXT_DIM,
+        ).pack(side="left", padx=(6, 0))
+        self.btn_reset_order = tool_button(
+            reorder_bar, self._icons, icon="refresh", width=30, height=30,
+            command=self._reset_order,
+            tooltip_text="Restore newest-first order",
+        )
+        self.btn_reset_order.pack(side="right", padx=(4, 2))
+
         self.progress_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.progress_frame.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
+        self.progress_frame.grid(row=2, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
         self.progress_frame.grid_remove()
         self._progress_rows: dict[str, tuple] = {}
 
         self.list_view = MediaListView(
             self, self._play_from, empty_text="Right-click a YouTube video → Download to save it here.",
             search_placeholder="Search downloads…",
-            history=history, logos=logos,
+            history=history, logos=logos, on_reorder=self._reorder,
         )
-        self.list_view.grid(row=2, column=0, sticky="nsew")
+        self.list_view.grid(row=3, column=0, sticky="nsew")
         self.refresh()
 
     def update_progress(self, jobs: dict) -> None:
@@ -189,13 +225,23 @@ class DownloadsPanel(ctk.CTkFrame):
         button.pack(side="left", padx=(0, gap))
         return button
 
+    @staticmethod
+    def _relative_to_folder(path: Path, folder: Path) -> str | None:
+        try:
+            return path.relative_to(folder).as_posix()
+        except ValueError:
+            try:
+                return path.resolve().relative_to(folder.resolve()).as_posix()
+            except (OSError, ValueError):
+                return None
+
     def refresh(self) -> None:
-        """Scan the downloads folder and playlist subfolders (newest first)."""
+        """Scan the downloads folder and playlist subfolders (saved or newest first)."""
         folder = self._settings.effective_download_dir
         if not folder.is_dir():
             self.list_view.set_items(())
             return
-        found: list[tuple[float, Path, str | None]] = []
+        found: list[tuple[float, Path, str | None, str]] = []
         try:
             entries = list(folder.iterdir())
         except OSError:
@@ -218,13 +264,25 @@ class DownloadsPanel(ctk.CTkFrame):
             for path, group in candidates:
                 if path.suffix.lower() not in MEDIA_EXTS or is_partial_download(path.name):
                     continue
+                rel = self._relative_to_folder(path, folder)
+                if rel is None:
+                    continue
                 try:
-                    found.append((path.stat().st_mtime, path, group))
+                    found.append((path.stat().st_mtime, path, group, rel))
                 except OSError:
                     continue
         found.sort(key=lambda entry: entry[0], reverse=True)
+        saved = self._order_store.order_for(folder)
+        if saved:
+            rank = {rel: index for index, rel in enumerate(saved)}
+            # New downloads stay at the top in newest-first order; the existing
+            # custom arrangement below them is preserved.
+            found = [entry for entry in found if entry[3] not in rank] + sorted(
+                (entry for entry in found if entry[3] in rank),
+                key=lambda entry: rank[entry[3]],
+            )
         items = []
-        for _mtime, path, group in found:
+        for _mtime, path, group, _rel in found:
             item = MediaItem.from_path(path)
             changes = {}
             if group:
@@ -236,6 +294,34 @@ class DownloadsPanel(ctk.CTkFrame):
                 item = replace(item, **changes)
             items.append(item)
         self.list_view.set_items(items)
+
+    def _move_selected(self, step: int) -> None:
+        self.list_view._reorder_selected(step)
+
+    def _save_order(self, items) -> None:
+        folder = self._settings.effective_download_dir
+        relative_paths = []
+        for item in items:
+            rel = self._relative_to_folder(Path(item.uri), folder)
+            if rel is not None:
+                relative_paths.append(rel)
+        self._order_store.set_order(folder, relative_paths)
+
+    def _reorder(self, from_index: int, to_index: int) -> None:
+        """Apply a drag or keyboard move and persist the new Downloads order."""
+        before = self.list_view.items
+        if not (0 <= from_index < len(before)):
+            return
+        after = move_item(before, from_index, to_index)
+        if after == list(before):
+            return
+        self._save_order(after)
+        self.list_view.set_items(after)
+        self.list_view.reveal_index(max(0, min(int(to_index), len(after) - 1)))
+
+    def _reset_order(self) -> None:
+        self._order_store.clear(self._settings.effective_download_dir)
+        self.refresh()
 
     def _play_from(self, index: int) -> None:
         self._c.play_items(self.list_view.items, start=index)
@@ -294,6 +380,11 @@ class DownloadsPanel(ctk.CTkFrame):
             return
         old_uri = selected[0].uri
         renamed = MediaItem.from_path(target)
+        folder = self._settings.effective_download_dir
+        old_rel = self._relative_to_folder(source, folder)
+        new_rel = self._relative_to_folder(target, folder)
+        if old_rel is not None and new_rel is not None:
+            self._order_store.rename(folder, old_rel, new_rel)
         try:
             self._history.rename_local_item(old_uri, renamed)
         except Exception:  # noqa: BLE001 - a DB error must not undo a rename

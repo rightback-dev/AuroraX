@@ -921,6 +921,89 @@ def test_favorites_reorder_buttons_drag_and_persistence(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
+def test_downloads_reorder_buttons_drag_reset_and_persistence(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from types import SimpleNamespace
+
+    from aurorax.storage.download_order import DownloadOrderStore
+    from aurorax.ui.main_window import App
+
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    for index, name in enumerate("ABCD"):
+        path = folder / f"{name}.mp4"
+        path.write_bytes(b"video")
+        os.utime(path, (1000 + index, 1000 + index))
+    monkeypatch.setattr(
+        "aurorax.storage.settings.Settings.effective_download_dir",
+        property(lambda _self: folder),
+    )
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.update_idletasks()
+        app.update()
+        app._select_section("Downloads")
+        app.update_idletasks()
+        app.update()
+        downloads = app.downloads_panel
+        lv = downloads.list_view
+        assert [item.title for item in lv.items] == ["D", "C", "B", "A"]
+        for button in (
+            downloads.btn_up, downloads.btn_down, downloads.btn_reset_order,
+        ):
+            assert button.winfo_ismapped()
+            assert (
+                button.winfo_rootx() + button.winfo_width()
+                <= downloads.winfo_rootx() + downloads.winfo_width()
+            )
+
+        lv.reveal_index(0)
+        downloads.btn_down.invoke()
+        assert [item.title for item in lv.items] == ["C", "D", "B", "A"]
+        downloads.btn_up.invoke()
+        assert [item.title for item in lv.items] == ["D", "C", "B", "A"]
+        downloads.btn_down.invoke()
+        assert [item.title for item in lv.items] == ["C", "D", "B", "A"]
+
+        lv.reveal_index(0)
+        lv._on_drag_press(SimpleNamespace(x=120, y=22, state=0))
+        lv._on_drag_motion(SimpleNamespace(x=120, y=120))
+        assert lv._drag_active is True
+        lv._on_drag_release(SimpleNamespace(x=120, y=120))
+        assert [item.title for item in lv.items] == ["D", "B", "C", "A"]
+
+        downloads.refresh()
+        assert [item.title for item in lv.items] == ["D", "B", "C", "A"]
+        order_path = tmp_path / "data" / "download_order.json"
+        assert DownloadOrderStore(order_path).order_for(folder) == (
+            "D.mp4", "B.mp4", "C.mp4", "A.mp4",
+        )
+
+        # A newly downloaded file appears at the top while the custom order below survives.
+        extra = folder / "E.mp4"
+        extra.write_bytes(b"video")
+        os.utime(extra, (2000, 2000))
+        downloads.refresh()
+        assert [item.title for item in lv.items] == ["E", "D", "B", "C", "A"]
+
+        downloads.btn_reset_order.invoke()
+        assert [item.title for item in lv.items] == ["E", "D", "C", "B", "A"]
+        assert DownloadOrderStore(order_path).order_for(folder) == ()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_batch_shortcuts_context_menu_drop_queue_and_watch_later(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")

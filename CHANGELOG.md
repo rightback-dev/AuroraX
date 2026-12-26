@@ -7,6 +7,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Reorder files in the Downloads tab**: drag rows or use the **Move Up /
+  Down** buttons (`Alt+↑/↓`) to arrange downloaded files, including files in
+  playlist subfolders. The custom order is saved per downloads folder in
+  `data/download_order.json`, survives refresh/restart and keeps renames in
+  place; new downloads appear at the top in newest-first order, and the reset
+  button restores the default newest-first list.
 - **Download all in the Playlist tab**: a toolbar button downloads every
   YouTube video and playlist link currently in the working Playlist through
   the existing download queue; playlist links still expand into their own
