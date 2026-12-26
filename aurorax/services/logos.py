@@ -42,6 +42,9 @@ class LogoService:
     # whole folder is capped, least-recently-used first.
     cache_max_age_days = 60
     cache_max_bytes = 150 * 1024 * 1024
+    cache_image_size = 1024  # keep high-res sources for fullscreen/Mini artwork
+    cache_download_bytes = 8 * 1024 * 1024
+    cache_version = "v2"  # bust old 160 px thumbnails from earlier versions
     _prune_grace_seconds = 300  # don't unlink a file a download may still write
 
     def __init__(self, tasks) -> None:
@@ -170,7 +173,8 @@ class LogoService:
             on_ready(path)
 
     def _path_for(self, url: str) -> Path:
-        name = hashlib.sha1(url.encode("utf-8")).hexdigest()[:20] + ".png"
+        key = f"{url}\n{self.cache_version}\n{self.cache_image_size}"
+        name = hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ".png"
         return self._dir / name
 
     def _download(self, url: str) -> Path | None:
@@ -180,10 +184,11 @@ class LogoService:
         try:
             request = urllib.request.Request(url, headers={"User-Agent": "AuroraX-Player/1.1"})
             with urllib.request.urlopen(request, timeout=8) as response:
-                data = response.read(1_000_000)
+                data = response.read(self.cache_download_bytes)
             with Image.open(io.BytesIO(data)) as raw:
                 image = raw.convert("RGBA")
-                image.thumbnail((160, 160), _LANCZOS)
+                cap = max(64, int(self.cache_image_size))
+                image.thumbnail((cap, cap), _LANCZOS)
                 image.save(path, format="PNG")
             return path
         except Exception as exc:  # noqa: BLE001 - a dead logo must never break playback

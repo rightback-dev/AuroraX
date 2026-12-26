@@ -128,9 +128,16 @@ from media with no video track, and `LOADED` events never clear an explicit
 override.
 Stop, queue exhaustion and playback errors reset the override, which is a
 session-only state and is never written to settings. Audio-mode artwork is
-capped at 120 px in the normal window and 90 px in mini mode, for both the
-animated `music.gif` frames and the no-cover placeholder tile; changing mode
-reloads the GIF frames at the new size.
+sized responsively by `video_view.art_size_for_stage(width, height, *,
+fullscreen=False, mini=False)`: full screen uses the shorter stage edge × 0.68
+(240–640 px), mini mode × 0.82 (96–420 px) and normal layout × 0.62
+(140–420 px), rounded to 4 px (fallbacks 560/144/240 when dimensions are
+unknown), for both the animated `music.gif` frames and
+the no-cover placeholder tile. `App._audio_art_size()` selects the live size
+from `VideoView` dimensions and mode, `_refresh_video()` / `set_art_max_size()`
+reload art on resize (debounced) and mode changes, and `LogoService` caches
+1024 px logo sources under the versioned `v2` cache key so enlarged covers stay
+sharp while shared cache images are never mutated in place.
 
 ## Now-playing metadata and EPG
 
@@ -249,11 +256,17 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   (`brand_logo`, `header_logo`, `VideoView._logo_image`) and the painted canvas
   rows (`MediaListView._painted_photos`) keep their own live references.
 - Mini-player mode (`App._enter_mini_mode()` / `_exit_mini_mode()`) hides the
-  chrome, lowers `minsize`, places a 340×230 always-on-top window centered on
-  the virtual screen (`_mini_position()`), and keeps `VideoView` / mpv's
-  surface mapped; exiting
-  restores the saved geometry and topmost state. Closing while mini also
-  persists the saved full-window geometry rather than the mini size.
+  chrome, lowers `minsize`, places an always-on-top mini window centered on the
+  virtual screen (`_mini_position()`) and keeps `VideoView` / mpv's
+  surface mapped. The window is resizable: `storage.settings.clamp_mini_size()`
+  enforces screen-aware bounds (`MINI_MIN_WIDTH` 280, `MINI_MIN_HEIGHT` 190,
+  `MINI_MAX_WIDTH` 1600, `MINI_MAX_HEIGHT` 1200), `Settings.mini_width` /
+  `mini_height` default to 340×230 and persist the user's chosen size
+  (root `<Configure>` updates them and debounces saving via
+  `_remember_mini_size()` / `_save_mini_size()`); exiting
+  restores the saved normal geometry and topmost state, and closing while mini
+  persists the saved full-window geometry rather than the mini size. Live
+  resize also recalculates artwork dimensions through `art_size_for_stage()`.
   The mini transport is a normal docked child row (`_mini_bar` at grid row 2),
   so it moves with the window natively without a separate toplevel or position
   syncing. `dialogs._centre()` falls back to the screen centre whenever a modal
@@ -296,7 +309,28 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   drained by `_start_next_download()` from the done/error callbacks) and render
   as a progress row with thumbnail, `Starting…`/`Paused`/`x of N · K queued`
   detail, pause/resume and cancel buttons via
-  `DownloadsPanel.update_progress()`.
+  `DownloadsPanel.update_progress()`. `download_youtube()` /
+  `build_download_command()` also accept `audio_format`, `audio_bitrate` and
+  `output_template`, enabling yt-dlp `--extract-audio --audio-format ...`
+  output for YouTube-to-audio conversions.
+- **Video-to-audio conversion** is a pure local ffmpeg service in
+  `services/audio_convert.py` (no Tk/mpv imports): `AUDIO_FORMATS` defines MP3
+  (default 192 kbps), M4A/AAC, OGG/Vorbis, Opus, FLAC and WAV, with
+  `normalize_audio_format()`, `normalize_bitrate()`, `unique_output_path()` and
+  `convert_to_audio()` streaming ffmpeg progress and handling cancel/interrupt
+  while never modifying the source. Output lands in
+  `<settings.effective_download_dir>/Audio`. `App._convert_items_to_audio()`
+  filters items with `is_convertible_video_item()` (local videos or non-playlist
+  YouTube video URLs), validates `ffmpeg_executable()` (and `ytdlp_command()`
+  for YouTube), asks `dialogs.AudioConvertDialog` for format/bitrate, then
+  queues one `TaskRunner` job at a time via `_queue_audio_conversion()` /
+  `_start_next_audio_conversion()` with pause/resume/cancel controls,
+  `_audio_jobs` progress rows merged into the Downloads panel, and
+  collision-safe names for both local and yt-dlp templates. `MediaListView`
+  exposes shared right-click entries (`on_convert_to_audio`,
+  `on_choose_video_file`) used by every list including Downloads and YouTube
+  results; `VideoView.on_context_menu` adds the same actions for the currently
+  playing stage item.
 - The Downloads tab derives each local file's thumbnail from the `[video_id]`
   suffix yt-dlp adds to saved filenames (`downloads.thumbnail_url_for_filename`)
   and attaches it as the item's `logo`, so the shared `LogoService` caches and
@@ -358,7 +392,11 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   actions into compact rows (Play all + Add all + add selected + star +
   Download; results stepper + Select all + Watch Later/copy/refresh;
   playlist-only Save/Saved row). Select all calls
-  `MediaListView.set_selected_indices()` for batch actions. The Download button
+  `MediaListView.set_selected_indices()` for batch actions, and clicking it
+  again when all results are already selected clears the selection; the
+  button's dynamic tooltip switches between *Select all results* and *Deselect
+  all results* and the status line confirms *Selected all N result(s).* or
+  *Deselected all N result(s).*. The Download button
   routes selected playlist rows through `App._download_playlists` and selected
   videos through `App._download_items`; Watch Later calls
   `App._save_for_later`. Download all expands the playlist on `TaskRunner`

@@ -228,8 +228,12 @@ class YouTubePanel(ctk.CTkFrame):
         self.btn_select_all = tool_button(
             actions, self._icons, label="", icon="select_all",
             command=self._select_all_rows, kind="secondary",
-            tooltip_text="Select all results", width=32, height=30,
+            width=32, height=30,
         )
+        self._select_all_tooltip = Tooltip(
+            self.btn_select_all, "Select all results",
+        )
+        self.btn_select_all._tooltip = self._select_all_tooltip
         self.btn_select_all.grid(row=0, column=5, sticky="e", padx=(0, 3))
         self.btn_watch_later = tool_button(
             actions, self._icons, label="", icon="bookmark",
@@ -429,6 +433,7 @@ class YouTubePanel(ctk.CTkFrame):
     def _set_results(self, items) -> None:
         self.list_view.set_items(items)
         self._set_actions_enabled(bool(items))
+        self._refresh_select_all_tooltip()
 
     def _default_status(self) -> str:
         if not self._ytdl_available:
@@ -483,6 +488,23 @@ class YouTubePanel(ctk.CTkFrame):
 
     def _on_list_selection(self) -> None:
         self._update_save_button()
+        self._refresh_select_all_tooltip()
+
+    def _all_results_selected(self) -> bool:
+        count = len(self.list_view.items)
+        if not count:
+            return False
+        selected = getattr(self.list_view, "_selected_set", ())
+        return len(selected) >= count and all(0 <= index < count for index in selected)
+
+    def _refresh_select_all_tooltip(self) -> None:
+        tooltip = getattr(self, "_select_all_tooltip", None)
+        if tooltip is None:
+            return
+        tooltip.update(
+            "Deselect all results" if self._all_results_selected()
+            else "Select all results"
+        )
 
     def _update_mode_controls(self) -> None:
         show_playlists = self._mode == "playlists"
@@ -848,13 +870,19 @@ class YouTubePanel(ctk.CTkFrame):
         self._set_status(f"Preparing download for {count} selected {noun}…")
 
     def _select_all_rows(self) -> None:
-        """Select every result in the current YouTube list."""
+        """Select every result, or clear the selection when all are selected."""
         count = len(self.list_view.items)
         if not count:
+            self._refresh_select_all_tooltip()
             return
-        self.list_view.set_selected_indices(range(count))
         noun = "result" if count == 1 else "results"
-        self._set_status(f"Selected all {count} {noun}.")
+        if self._all_results_selected():
+            self.list_view.set_selected_indices(())
+            self._set_status(f"Deselected all {count} {noun}.")
+        else:
+            self.list_view.set_selected_indices(range(count))
+            self._set_status(f"Selected all {count} {noun}.")
+        self._refresh_select_all_tooltip()
 
     def _save_selected_for_later(self) -> None:
         """Save selected result(s) to Watch Later."""

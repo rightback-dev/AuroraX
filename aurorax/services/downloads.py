@@ -432,8 +432,20 @@ def download_format(quality: str, kind: str = "video") -> str:
     return base
 
 
+_YTDLP_AUDIO_FORMATS = {
+    "mp3": "mp3",
+    "m4a": "m4a",
+    "ogg": "vorbis",
+    "opus": "opus",
+    "flac": "flac",
+    "wav": "wav",
+}
+
+
 def build_download_command(
     url: str, folder: str | Path, quality: str, kind: str = "video",
+    *, audio_format: str | None = None, audio_bitrate=None,
+    output_template: str | None = None,
 ) -> list[str]:
     """Build the yt-dlp command; raises ``YtDlpError`` if yt-dlp is missing."""
     executable = ytdlp_executable()
@@ -458,9 +470,18 @@ def build_download_command(
         "-P", str(target_dir),
         "-P", f"temp:{incomplete}",
     ]
+    if kind == "audio_only" and audio_format:
+        from aurorax.services.audio_convert import format_for, normalize_bitrate
+
+        fmt = format_for(audio_format)
+        ytdlp_format = _YTDLP_AUDIO_FORMATS.get(fmt.key, "mp3")
+        command.extend(("--extract-audio", "--audio-format", ytdlp_format))
+        if not fmt.lossless:
+            rate = normalize_bitrate(fmt.key, audio_bitrate)
+            command.extend(("--audio-quality", f"{rate}K"))
     if kind != "audio_only":
         command.extend(("--merge-output-format", "mp4"))
-    command.extend(("-o", _FILENAME_TEMPLATE, url))
+    command.extend(("-o", output_template or _FILENAME_TEMPLATE, url))
     return command
 
 
@@ -480,6 +501,9 @@ def download_youtube(
     quality: str = "720p",
     *,
     kind: str = "video",
+    audio_format: str | None = None,
+    audio_bitrate=None,
+    output_template: str | None = None,
     on_progress: Callable[[float], None] | None = None,
     control: DownloadControl | None = None,
     spawner: Callable[[list[str]], subprocess.Popen] | None = None,
@@ -487,17 +511,23 @@ def download_youtube(
     """Download ``url`` into ``folder`` and return the saved file's path.
 
     ``kind`` is ``"video"`` (merged video + audio), ``"video_only"`` or
-    ``"audio_only"``. ``on_progress`` receives a percentage (0–100) as yt-dlp
-    reports it. ``control`` lets the caller pause/resume/cancel the subprocess;
-    cancelling raises ``DownloadCancelled`` and removes this run's partial
-    files. ``spawner`` lets unit tests inject a fake process.
+    ``"audio_only"``. For ``audio_only``, ``audio_format``/``audio_bitrate``
+    request an ffmpeg-extracted audio file in the chosen format.
+    ``on_progress`` receives a percentage (0–100) as yt-dlp reports it.
+    ``control`` lets the caller pause/resume/cancel the subprocess; cancelling
+    raises ``DownloadCancelled`` and removes this run's partial files.
+    ``spawner`` lets unit tests inject a fake process.
     """
     target_dir = Path(folder).expanduser()
     target_dir.mkdir(parents=True, exist_ok=True)
     incomplete = incomplete_dir(target_dir)
     incomplete.mkdir(parents=True, exist_ok=True)
     _mark_hidden(incomplete)
-    command = build_download_command(url, target_dir, quality, kind)
+    command = build_download_command(
+        url, target_dir, quality, kind,
+        audio_format=audio_format, audio_bitrate=audio_bitrate,
+        output_template=output_template,
+    )
     if _NICE and spawner is None:
         command = [_NICE, "-n", "10", *command]
     before = {path.name for path in target_dir.iterdir() if path.is_file()}

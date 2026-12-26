@@ -81,3 +81,77 @@ def test_prune_survives_missing_cache_folder(tmp_path, monkeypatch):
     service, _tasks = _service(tmp_path, monkeypatch)
     service._dir = tmp_path / "gone"
     assert service.prune_cache() == (0, 0)
+
+
+def test_logo_cache_uses_versioned_high_res_key(tmp_path, monkeypatch):
+    import hashlib
+
+    service, _tasks = _service(tmp_path, monkeypatch)
+    url = "https://example.com/logo.png"
+    path = service._path_for(url)
+    old_path = service._dir / (
+        hashlib.sha1(url.encode("utf-8")).hexdigest()[:20] + ".png"
+    )
+    assert service.cache_image_size == 1024
+    assert service.cache_version
+    assert path != old_path
+    assert path.name.endswith(".png")
+
+    monkeypatch.setattr(service, "cache_version", "v3")
+    assert service._path_for(url) != path
+    monkeypatch.setattr(service, "cache_version", "v2")
+    monkeypatch.setattr(service, "cache_image_size", 512)
+    assert service._path_for(url) != path
+
+
+def test_logo_download_keeps_1024px_source_without_upscaling(
+    tmp_path, monkeypatch,
+):
+    import io
+
+    from PIL import Image
+
+    service, _tasks = _service(tmp_path, monkeypatch)
+    calls = []
+
+    class _Response:
+        def __init__(self, payload: bytes) -> None:
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, limit=-1):
+            calls.append(limit)
+            return self.payload if limit < 0 else self.payload[:limit]
+
+    def png_bytes(size):
+        buffer = io.BytesIO()
+        Image.new("RGBA", size, (120, 80, 200, 255)).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    wide = png_bytes((1400, 700))
+    monkeypatch.setattr(
+        "aurorax.services.logos.urllib.request.urlopen",
+        lambda *_a, **_kw: _Response(wide),
+    )
+    saved = service._download("https://example.com/wide.png")
+    assert saved is not None and saved == service._path_for(
+        "https://example.com/wide.png"
+    )
+    with Image.open(saved) as image:
+        assert image.size == (1024, 512)
+    assert calls[0] == service.cache_download_bytes
+
+    # Small logos stay at their native resolution rather than being enlarged.
+    small = png_bytes((320, 180))
+    monkeypatch.setattr(
+        "aurorax.services.logos.urllib.request.urlopen",
+        lambda *_a, **_kw: _Response(small),
+    )
+    saved_small = service._download("https://example.com/small.png")
+    with Image.open(saved_small) as image:
+        assert image.size == (320, 180)

@@ -15,6 +15,7 @@ import customtkinter as ctk
 
 from aurorax.core.formatting import format_time
 from aurorax.core.models import MediaItem
+from aurorax.services.audio_convert import is_convertible_video_item
 from aurorax.services.logos import LogoService
 from aurorax.services.ytdlp import is_youtube_playlist_url, is_youtube_url
 from aurorax.storage.history import HistoryStore
@@ -77,6 +78,8 @@ class MediaListView(ctk.CTkFrame):
         self.on_reset_position: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_download: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_download_playlists: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_convert_to_audio: Callable[[tuple[MediaItem, ...]], None] | None = None
+        self.on_choose_video_file: Callable[[], None] | None = None
         self.on_rename: Callable[[tuple[MediaItem, ...]], None] | None = None
         self.on_selection_changed: Callable[[], None] | None = None
         self._group_min_x = int(group_min_x)
@@ -858,7 +861,16 @@ class MediaListView(ctk.CTkFrame):
             self._notify_selection()
             self._request_paint()
         items = self.selected_items()
+        choose_file = (
+            self.on_choose_video_file
+            if callable(self.on_choose_video_file) else None
+        )
         if not items:
+            if choose_file is not None:
+                menu = PopupMenu(
+                    self, [("Choose video file to convert…", choose_file)], width=240,
+                )
+                menu.show_at(event.x_root, event.y_root)
             return
         # No Play entry here: double-click / Enter / Play button start playback,
         # so clicking a menu item can never start a stream by accident.
@@ -881,6 +893,19 @@ class MediaListView(ctk.CTkFrame):
             "Copy links" if len(items) > 1 else "Copy link",
             lambda selected=items: self._copy_links(selected),
         ))
+        convertible = tuple(item for item in items if is_convertible_video_item(item))
+        if convertible and callable(self.on_convert_to_audio):
+            label = (
+                "Convert to audio…" if len(convertible) == 1
+                else f"Convert {len(convertible)} videos to audio…"
+            )
+            entries.append((
+                label, lambda selected=convertible: self.on_convert_to_audio(selected),
+            ))
+        if choose_file is not None:
+            entries.append((
+                "Choose video file to convert…", lambda: choose_file(),
+            ))
         playlist_items = tuple(item for item in items if is_youtube_playlist_url(item.uri))
         if playlist_items and callable(self.on_download_playlists):
             label = (

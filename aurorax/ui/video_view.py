@@ -22,6 +22,33 @@ from aurorax.ui.window_shape import apply_rounded_shape
 log = logging.getLogger(__name__)
 
 
+def art_size_for_stage(width: int, height: int, *, fullscreen: bool = False,
+                       mini: bool = False) -> int:
+    """Target artwork size (longest side) for the current player stage.
+
+    Artwork should feel like part of the stage in every mode: modest in a
+    normal window, generous in fullscreen and proportional while the mini
+    player is resized. Quantising to 4 px keeps drag-resizing from decoding a
+    new GIF frame set on every single pixel change.
+    """
+    if width <= 1 or height <= 1:
+        if fullscreen:
+            return 560
+        if mini:
+            return 144
+        return 240
+    shortest = max(1, min(int(width), int(height)))
+    if fullscreen:
+        raw, low, high = shortest * 0.68, 240, 640
+    elif mini:
+        raw, low, high = shortest * 0.82, 96, 420
+    else:
+        raw, low, high = shortest * 0.62, 140, 420
+    size = int(round(raw / 4.0)) * 4
+    size = max(low, min(high, size))
+    return max(16, size)
+
+
 class GifAnimation:
     """Loads every frame on first use and animates a label with each frame's delay."""
 
@@ -50,6 +77,8 @@ class GifAnimation:
         if self._loaded:
             was_running = self._after_id is not None
             self.unload()
+            # Reload even while paused so the visible frame rescales too.
+            self.ensure_loaded()
             if was_running:
                 self.start()
 
@@ -176,12 +205,27 @@ class VideoView(ctk.CTkFrame):
         self._overlay_window: ctk.CTkToplevel | None = None
         self._fs_bar = None
         self._settings = None
+        self.on_context_menu = None
         self.surface.bind("<Motion>", self._on_mouse_motion, add="+")
         self.bind("<Motion>", self._on_mouse_motion, add="+")
         self.bind("<Configure>", self._position_overlay, add="+")
         self.bind("<Configure>", self._on_view_configure, add="+")
         self.bind("<Destroy>", self._on_destroy, add="+")
+        for widget in (
+            self, self.surface, self._art_label, self._logo_label,
+            self._idle_frame, self._idle_mark, self._idle_title, self._idle_text,
+        ):
+            widget.bind("<Button-3>", self._on_context_click, add="+")
         self._schedule_surface_clip()
+
+    def _on_context_click(self, event):
+        callback = self.on_context_menu
+        if callable(callback):
+            try:
+                callback(int(event.x_root), int(event.y_root))
+            except Exception:  # noqa: BLE001 - context menu must never break playback
+                log.debug("video context menu failed", exc_info=True)
+        return "break"
 
     def configure(self, require_redraw=False, **kwargs):
         corner_changed = "corner_radius" in kwargs or "border_width" in kwargs

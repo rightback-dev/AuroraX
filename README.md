@@ -41,13 +41,27 @@ playing and the current song title in the header.*
   link, Download, Rename (in Downloads) and Remove
 - **Mini player** (**Mini** button or `Ctrl+Shift+M`): shrink AuroraX to a
   340×230 always-on-top window centered on the screen with a compact transport
-  bar, so you can keep watching while you work; exiting restores the previous
+  bar, so you can keep watching while you work. Drag the window edges to resize
+  it within screen-aware minimum and maximum bounds; the chosen size is saved
+  and restored on the next launch, while exiting restores the previous normal
   window geometry
 - **Audio-only mode**: toggle the headset button in the transport bar, the
   full-screen controls or the mini player to hide video while audio keeps
   playing; the choice stays sticky across the queue until Stop, and audio
-  playback shows a compact 120 px animated artwork/placeholder (90 px in mini
-  mode)
+  playback shows responsive animated artwork or a placeholder scaled to the
+  player stage — larger in full screen and mini mode and rendered from
+  high-resolution cached covers so it stays sharp
+- **Convert videos to audio**: right-click a local video in any list (Playlist,
+  Folder, Recent, Favorites, Downloads, Watch Later), the currently playing
+  video on the player stage, or a YouTube result → *Convert to audio…* (or
+  choose local files with *Choose video file to convert…*). The dialog defaults
+  to **MP3 at 192 kbps** and offers M4A (AAC), OGG (Vorbis), Opus, FLAC and WAV
+  with per-format bitrates; converted files are saved to
+  `<Downloads>/Audio`, source videos are never modified, and duplicate names
+  get ` (2)`, ` (3)` suffixes instead of overwriting existing audio. Conversion
+  runs in the background with header/Downloads progress plus pause, resume and
+  cancel controls, and shows clear hints if `ffmpeg` (or `yt-dlp` for YouTube
+  items) is missing or an input cannot be decoded
 - **Up Next** queue view (**Queue** button in the header or `Q`): see upcoming
   items, jump to one, move or remove queue entries
 - **Watch Later** tab for saved stream/playlist links (right-click → *Save for
@@ -103,7 +117,9 @@ playing and the current song title in the header.*
   using live ICY / station metadata (so music TV channels such as RTL 102.5
   work too) and falling back to the local audio title; it shows a clear hint
   when nothing playable is on or no song metadata is available yet. Toolbar
-  buttons also **Select all** results, **Download** the selected video(s) or
+  buttons also **Select all** results — clicking it again when every result is
+  already selected deselects all, with matching tooltip and status feedback —
+  **Download** the selected video(s) or
   playlist(s) and save the selection to **Watch Later**. YouTube lookups pin
   one player client per yt-dlp extraction and fall back through other clients
   within a time budget; if mpv's own lookup still hits a bot check, EDL/format
@@ -151,7 +167,7 @@ playing and the current song title in the header.*
 | `Enter`, `Double-click` | Play selected item |
 | `Delete`, `S`, `A` | Remove, star, or add selected row(s) to Playlist |
 | `F2` | Rename the selected download (extension preserved) |
-| Right-click | Context menu (Add, Star, Save for Later, Copy link, Download video / Download all, Rename, Remove) |
+| Right-click | Context menu (Add, Star, Save for Later, Copy link, Download video / Download all, Convert to audio, Choose video file, Rename, Remove) |
 | `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist, Favorites, Downloads or Up Next queue |
 | `Q` | Open the Up Next queue |
 | `Ctrl+Shift+M` | Toggle the mini player |
@@ -165,11 +181,11 @@ Python 3.10+ is required.
 
 ```bash
 # Linux (Debian/Ubuntu/Mint)
-sudo apt install python3 python3-venv python3-pip libmpv2   # older releases: libmpv1
+sudo apt install python3 python3-venv python3-pip libmpv2 ffmpeg   # older releases: libmpv1
 ./run.sh
 
 # macOS (Homebrew Python 3.10+)
-brew install mpv
+brew install mpv ffmpeg
 ./run.sh
 
 # Windows
@@ -180,7 +196,9 @@ brew install mpv
 #    libmpv-2.dll into the "libs" folder next to this README.
 # 3. Download yt-dlp.exe from https://github.com/yt-dlp/yt-dlp/releases
 #    and put it into the same "libs" folder (required by libmpv for YouTube playback).
-# 4. Run run.bat (uses the Python launcher: py -3; requires 64-bit Python).
+# 4. For video-to-audio conversion, install ffmpeg from https://ffmpeg.org/
+#    and make sure ffmpeg.exe is on PATH.
+# 5. Run run.bat (uses the Python launcher: py -3; requires 64-bit Python).
 ```
 
 `run.sh` / `run.bat` create a local virtual environment (`.venv`), install

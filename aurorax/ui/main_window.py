@@ -11,6 +11,7 @@ import tkinter as tk
 from collections import deque
 from pathlib import Path
 from queue import Empty, SimpleQueue
+from tkinter import filedialog
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
@@ -18,9 +19,24 @@ import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from aurorax import config
-from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS
+from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS, VIDEO_EXTS
 from aurorax.core.models import MediaItem, PlaybackStatus, is_stream_uri
 from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
+from aurorax.services.audio_convert import (
+    AudioConversionError,
+    ConversionCancelled,
+    ConversionInterrupted,
+    audio_output_dir,
+    convert_to_audio,
+    ffmpeg_executable,
+    format_for,
+    is_convertible_video_item,
+    is_youtube_video_item,
+    local_path_from_uri,
+    normalize_audio_format,
+    normalize_bitrate,
+    unique_output_path,
+)
 from aurorax.services.controller import PlayerController
 from aurorax.services.downloads import (
     DownloadCancelled,
@@ -40,6 +56,7 @@ from aurorax.services.ytdlp import (
     expand_youtube,
     is_youtube_playlist_url,
     is_youtube_url,
+    ytdlp_command,
 )
 from aurorax.storage.download_queue import (
     QueuedDownload,
@@ -49,7 +66,14 @@ from aurorax.storage.download_queue import (
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.m3u import parse_m3u_file
 from aurorax.storage.playlist_state import load_playlist, save_playlist
-from aurorax.storage.settings import SettingsStore
+from aurorax.storage.settings import (
+    MINI_MAX_HEIGHT,
+    MINI_MAX_WIDTH,
+    MINI_MIN_HEIGHT,
+    MINI_MIN_WIDTH,
+    SettingsStore,
+    clamp_mini_size,
+)
 from aurorax.ui import dialogs, theme
 from aurorax.ui.controls import ControlBar
 from aurorax.ui.icons import load_icons
@@ -63,10 +87,11 @@ from aurorax.ui.panels.recent_panel import RecentPanel
 from aurorax.ui.panels.tv_panel import TVPanel
 from aurorax.ui.panels.watch_later_panel import WatchLaterPanel
 from aurorax.ui.panels.youtube_panel import YouTubePanel
+from aurorax.ui.popup_menu import PopupMenu
 from aurorax.ui.queue_dialog import QueueDialog
 from aurorax.ui.sidebar import SECTIONS, LibrarySidebar, NavigationSidebar
 from aurorax.ui.tasks import TaskRunner
-from aurorax.ui.video_view import VideoView
+from aurorax.ui.video_view import VideoView, art_size_for_stage
 from aurorax.ui.widgets import ElidedLabel, Tooltip, _tinted_icon
 from aurorax.ui.window_shape import install_x_error_guard
 
@@ -176,11 +201,20 @@ class App(ctk.CTk):
         self._mini_btn_mute: ctk.CTkButton | None = None
         self._mini_btn_audio_only: ctk.CTkButton | None = None
         self._saved_geometry: str | None = None
+        self._stage_resize_after: str | None = None
+        self._last_art_size: int | None = None
+        self._mini_save_after: str | None = None
         self._state_key = None
         self._header_key = None
         self._copy_after: str | None = None
         self._download_progress: "SimpleQueue[tuple[str, float]]" = SimpleQueue()
         self._download_thumb_results: "SimpleQueue[tuple[str, bytes]]" = SimpleQueue()
+        self._audio_progress: "SimpleQueue[tuple[str, float]]" = SimpleQueue()
+        self._audio_queue: deque[dict] = deque()
+        self._audio_jobs: dict[str, dict] = {}
+        self._audio_active: str | None = None
+        self._audio_active_task: dict | None = None
+        self._audio_seq = 0
         self._download_jobs: dict[str, dict] = {}
         self._download_thumbs: dict[str, object] = {}
         self._download_queue: deque[dict] = deque()
@@ -200,6 +234,8 @@ class App(ctk.CTk):
 
         self._build_header(icons)
         self._build_content(icons, headless)
+        self.video_view.bind("<Configure>", self._on_stage_configure, add="+")
+        self.video_view.on_context_menu = self._show_video_context_menu
         self._build_transport(icons)
         self._build_mini_bar(icons)
         self._register_drop_target()
@@ -444,7 +480,73 @@ class App(ctk.CTk):
     def _on_root_configure(self, event) -> None:
         if getattr(event, "widget", None) is not self:
             return
-        self._sync_nav_width(int(getattr(event, "width", 0) or 0))
+        width = int(getattr(event, "width", 0) or 0)
+        self._sync_nav_width(width)
+        if self._mini_mode and not self._closing and width > 1:
+            height = int(getattr(event, "height", 0) or 0)
+            if height > 1:
+                self._remember_mini_size(width, height)
+
+    def _on_stage_configure(self, event=None) -> None:
+        """Coalesce stage resizes before recomputing responsive artwork."""
+        if self._closing:
+            return
+        view = getattr(self, "video_view", None)
+        if event is not None and view is not None:
+            # CTkFrame forwards bind() to its internal CTkCanvas, so the
+            # Configure event's widget is the canvas rather than the frame.
+            widget = getattr(event, "widget", None)
+            if widget is not view and widget is not getattr(view, "_canvas", None):
+                return
+        if self._stage_resize_after is not None:
+            return
+        try:
+            self._stage_resize_after = self.after_idle(self._apply_stage_art_size)
+        except tk.TclError:
+            self._stage_resize_after = None
+
+    def _apply_stage_art_size(self) -> None:
+        self._stage_resize_after = None
+        if self._closing:
+            return
+        if self._audio_art_size() != self._last_art_size:
+            self._refresh_video()
+
+    def _remember_mini_size(self, width, height) -> None:
+        """Clamp and persist the mini player's live size."""
+        try:
+            width, height = int(width), int(height)
+        except (TypeError, ValueError):
+            return
+        if width <= 1 or height <= 1:
+            return
+        try:
+            screen_w = self.winfo_screenwidth()
+            screen_h = self.winfo_screenheight()
+        except tk.TclError:
+            screen_w = screen_h = None
+        width, height = clamp_mini_size(
+            width, height, screen_w=screen_w, screen_h=screen_h,
+        )
+        if (width, height) == (
+            self.settings.mini_width, self.settings.mini_height,
+        ):
+            return
+        self.settings.mini_width = width
+        self.settings.mini_height = height
+        if self._closing or self._mini_save_after is not None:
+            return
+        try:
+            self._mini_save_after = self.after(400, self._save_mini_size)
+        except tk.TclError:
+            self._mini_save_after = None
+
+    def _save_mini_size(self) -> None:
+        self._mini_save_after = None
+        if self._closing:
+            return
+        if not self._settings_store.save():
+            log.warning("Could not save mini player size")
 
     def _sync_nav_width(self, width: int) -> None:
         nav = getattr(self, "nav", None)
@@ -544,6 +646,8 @@ class App(ctk.CTk):
         list_view.on_save_later = self._save_for_later
         list_view.on_download = self._download_items
         list_view.on_download_playlists = self._download_playlists
+        list_view.on_convert_to_audio = self._convert_items_to_audio
+        list_view.on_choose_video_file = self._choose_video_to_convert
         if callable(getattr(panel, "_rename_selected", None)):
             list_view.on_rename = lambda items, p=panel: p._rename_selected(items)
 
@@ -709,17 +813,34 @@ class App(ctk.CTk):
         # Keep VideoView and mpv's surface mapped; just give it the whole window.
         self.video_view.grid_configure(column=0, columnspan=3, padx=0, sticky="nsew")
         self.video_view.configure(corner_radius=0, border_width=0)
-        mini_w, mini_h = 340, 230
+        try:
+            screen_w = self.winfo_screenwidth()
+            screen_h = self.winfo_screenheight()
+        except tk.TclError:
+            screen_w = screen_h = None
+        mini_w, mini_h = clamp_mini_size(
+            self.settings.mini_width, self.settings.mini_height,
+            screen_w=screen_w, screen_h=screen_h,
+        )
+        self.settings.mini_width, self.settings.mini_height = mini_w, mini_h
         x, y = self._mini_position(mini_w, mini_h)
-        self.minsize(240, 180)
+        self.minsize(MINI_MIN_WIDTH, MINI_MIN_HEIGHT)
+        max_w = MINI_MAX_WIDTH if screen_w is None else max(
+            MINI_MIN_WIDTH, min(MINI_MAX_WIDTH, int(screen_w))
+        )
+        max_h = MINI_MAX_HEIGHT if screen_h is None else max(
+            MINI_MIN_HEIGHT, min(MINI_MAX_HEIGHT, int(screen_h))
+        )
+        self.maxsize(max_w, max_h)
         self.geometry(f"{mini_w}x{mini_h}+{x}+{y}")
-        self.resizable(False, False)
+        self.resizable(True, True)
         try:
             self.attributes("-topmost", True)
         except tk.TclError:
             pass
         self._mini_bar.grid()
         self._sync_mini_bar()
+        self.update_idletasks()
         self._refresh_video()
 
     def _exit_mini_mode(self) -> None:
@@ -741,6 +862,10 @@ class App(ctk.CTk):
             corner_radius=14, border_width=1, border_color=theme.BORDER,
         )
         self.minsize(880, 600)
+        try:
+            self.maxsize(self.winfo_screenwidth(), self.winfo_screenheight())
+        except tk.TclError:
+            pass
         self.resizable(True, True)
         try:
             self.attributes("-topmost", bool(self.settings.always_on_top))
@@ -749,6 +874,7 @@ class App(ctk.CTk):
         if self._mini_saved_geometry:
             self.geometry(self._mini_saved_geometry)
             self._mini_saved_geometry = None
+        self.update_idletasks()
         self._refresh_video()
         self.after_idle(lambda: self._sync_nav_width(self.winfo_width()))
 
@@ -827,8 +953,18 @@ class App(ctk.CTk):
         )
 
     def _audio_art_size(self) -> int:
-        """Display size for placeholder/GIF artwork; smaller in mini mode."""
-        return 90 if self._mini_mode else 120
+        """Responsive artwork size derived from the current player stage."""
+        view = getattr(self, "video_view", None)
+        width = height = 0
+        if view is not None:
+            try:
+                width, height = view.winfo_width(), view.winfo_height()
+            except tk.TclError:
+                width = height = 0
+        return art_size_for_stage(
+            width, height,
+            fullscreen=self._player_fullscreen, mini=self._mini_mode,
+        )
 
     def _refresh_video(self) -> None:
         current = self.controller.current
@@ -837,6 +973,7 @@ class App(ctk.CTk):
         )
         has_cover = bool(current is not None and (current.logo or "").strip())
         art_size = self._audio_art_size()
+        self._last_art_size = art_size
         self.video_view.set_art_max_size(art_size)
         # The animated visual is the fallback when audio has no cover art;
         # a real station/channel logo still wins.
@@ -848,7 +985,9 @@ class App(ctk.CTk):
             if show_art:
                 logo_image = None
             elif has_cover:
-                logo_image = self.logos.photo(current, 180, lambda _p: self._refresh_video())
+                logo_image = self.logos.photo(
+                    current, art_size, lambda _p: self._refresh_video(),
+                )
             else:
                 logo_image = self.logos.photo_default(art_size)
         else:
@@ -1102,6 +1241,291 @@ class App(ctk.CTk):
         self.controller.set_ytdl_enabled(True)
         if not self._settings_store.save():
             dialogs.show_error(self, "Settings", "Could not write settings to disk.")
+
+    # -------------------------------------------------------- audio conversion
+    def _show_video_context_menu(self, x_root: int, y_root: int) -> None:
+        """Right-click menu on the player stage (currently playing video)."""
+        if self._closing:
+            return
+        current = self.controller.current
+        entries: list[tuple[str | None, object]] = []
+        if is_convertible_video_item(current):
+            entries.append((
+                "Convert to audio…",
+                lambda item=current: self._convert_items_to_audio((item,)),
+            ))
+        entries.append((
+            "Choose video file to convert…", self._choose_video_to_convert,
+        ))
+        menu = PopupMenu(self, entries, width=248)
+        menu.show_at(int(x_root), int(y_root))
+
+    def _choose_video_to_convert(self) -> None:
+        patterns = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTS))
+        paths = filedialog.askopenfilenames(
+            parent=self,
+            title="Choose video file(s) to convert",
+            filetypes=[("Video files", patterns), ("All files", "*.*")],
+        )
+        if not paths:
+            return
+        if isinstance(paths, str):
+            paths = (paths,)
+        items = []
+        for raw in paths:
+            path = Path(str(raw)).expanduser()
+            try:
+                if path.is_file() and path.suffix.lower() in VIDEO_EXTS:
+                    items.append(MediaItem.from_path(path))
+            except OSError:
+                continue
+        if items:
+            self._convert_items_to_audio(tuple(items))
+
+    def _convert_items_to_audio(self, items) -> None:
+        """Ask for format/bitrate and queue video items for audio conversion."""
+        if isinstance(items, MediaItem):
+            items = (items,)
+        candidates = tuple(
+            item for item in (items or ()) if is_convertible_video_item(item)
+        )
+        if not candidates:
+            return
+        output_dir = audio_output_dir(self.settings.effective_download_dir)
+        if not ffmpeg_executable():
+            dialogs.show_error(
+                self, "Convert to Audio",
+                "ffmpeg was not found. Install ffmpeg and make sure it is on PATH.",
+            )
+            return
+        if any(is_youtube_video_item(item) for item in candidates):
+            if ytdlp_command() is None:
+                dialogs.show_error(
+                    self, "Convert to Audio",
+                    "yt-dlp was not found — install it with: "
+                    "pip install -r requirements.txt",
+                )
+                return
+        title = candidates[0].title if len(candidates) == 1 else None
+        options = dialogs.AudioConvertDialog(
+            self, count=len(candidates), output_dir=output_dir,
+            source_title=title,
+        ).show()
+        if options is None:
+            return
+        audio_format = normalize_audio_format(options.get("format"))
+        bitrate = normalize_bitrate(audio_format, options.get("bitrate"))
+        total = len(candidates)
+        for index, item in enumerate(candidates, start=1):
+            self._queue_audio_conversion(
+                item, output_dir, audio_format, bitrate, index, total,
+            )
+
+    def _queue_audio_conversion(
+        self, item, output_dir: Path, audio_format: str, bitrate: int,
+        index: int, total: int,
+    ) -> None:
+        self._audio_seq += 1
+        job_id = f"audio:{self._audio_seq}:{item.uri}"
+        self._audio_queue.append({
+            "job_id": job_id, "item": item, "output_dir": Path(output_dir),
+            "format": audio_format, "bitrate": bitrate,
+            "index": index, "total": total,
+        })
+        self._start_next_audio_conversion()
+        self._sync_audio_progress()
+
+    def _start_next_audio_conversion(self) -> None:
+        if (
+            self._closing
+            or self._audio_active is not None
+            or not self._audio_queue
+        ):
+            return
+        task = self._audio_queue.popleft()
+        item = task["item"]
+        job_id = task["job_id"]
+        index, total = task["index"], task["total"]
+        audio_format = task["format"]
+        bitrate = task["bitrate"]
+        output_dir = task["output_dir"]
+        fmt = format_for(audio_format)
+        control = DownloadControl()
+        self._audio_active = job_id
+        self._audio_active_task = task
+        self._audio_jobs[job_id] = {
+            "title": item.title, "percent": 0.0,
+            "index": index, "total": total, "control": control,
+            "paused": False, "started": False, "cancelling": False,
+            "format": fmt.key, "bitrate": bitrate,
+            "audio": True,
+        }
+        self._sync_audio_progress()
+        verb = "Converting"
+        prefix = f"{verb} {index}/{total}: " if total > 1 else f"{verb}: "
+        self._download_status(prefix + item.title)
+
+        def on_progress(percent: float) -> None:
+            self._audio_progress.put((job_id, percent))
+
+        def work():
+            if control.cancelled:
+                raise ConversionCancelled("Conversion cancelled.")
+            if control.interrupted:
+                raise ConversionInterrupted("Conversion interrupted.")
+            if is_youtube_video_item(item):
+                target = unique_output_path(output_dir, item.title, fmt.extension)
+                template_name = target.stem.replace("%", "%%")
+                template = str(target.parent / f"{template_name}.%(ext)s")
+                return download_youtube(
+                    item.uri, output_dir, self.settings.youtube_quality,
+                    kind="audio_only", audio_format=fmt.key,
+                    audio_bitrate=bitrate, on_progress=on_progress,
+                    control=control, output_template=template,
+                )
+            source = local_path_from_uri(item.uri)
+            if source is None:
+                raise AudioConversionError(
+                    f"Not a local video file: {item.title}"
+                )
+            return convert_to_audio(
+                source, output_dir, fmt.key, bitrate,
+                on_progress=on_progress, control=control,
+                output_stem=item.title or source.stem,
+            )
+
+        self.tasks.submit(
+            work,
+            lambda path: self._on_audio_done(path, job_id, item.title, index, total),
+            lambda exc: self._on_audio_failed(exc, item.title, job_id),
+        )
+
+    def _on_audio_done(
+        self, path, job_id: str, title: str, index: int, total: int,
+    ) -> None:
+        if self._closing:
+            return
+        if self._audio_active == job_id:
+            self._audio_active = None
+            self._audio_active_task = None
+        self._audio_jobs.pop(job_id, None)
+        self._sync_audio_progress()
+        prefix = f"Converted {index}/{total}: " if total > 1 else "Converted: "
+        self._download_status(f"{prefix}{Path(path).name} → Audio")
+        downloads = self._panels.get("Downloads")
+        if downloads is not None:
+            downloads.refresh()
+        self._start_next_audio_conversion()
+
+    def _on_audio_failed(self, exc: Exception, title: str, job_id: str) -> None:
+        if self._closing:
+            return
+        if isinstance(exc, (ConversionInterrupted, DownloadInterrupted)):
+            return
+        if isinstance(exc, (ConversionCancelled, DownloadCancelled)):
+            self._on_audio_cancelled(job_id, title)
+            return
+        if self._audio_active == job_id:
+            self._audio_active = None
+            self._audio_active_task = None
+        self._audio_jobs.pop(job_id, None)
+        self._sync_audio_progress()
+        self._download_status(f"Conversion failed: {title}")
+        if isinstance(exc, (AudioConversionError, YtDlpError)):
+            message = str(exc)
+        else:
+            message = f"Could not convert “{title}”: {exc}"
+        dialogs.show_error(self, "Convert to Audio", message)
+        self._start_next_audio_conversion()
+
+    def _on_audio_cancelled(self, job_id: str, title: str) -> None:
+        if self._audio_active == job_id:
+            self._audio_active = None
+            self._audio_active_task = None
+        self._audio_jobs.pop(job_id, None)
+        self._sync_audio_progress()
+        self._download_status(f"Cancelled conversion: {title}")
+        self._start_next_audio_conversion()
+
+    def _cancel_audio_conversion(self, job_id: str) -> None:
+        job = self._audio_jobs.get(job_id)
+        if job is None or job.get("cancelling"):
+            return
+        job["cancelling"] = True
+        control = job.get("control")
+        if control is None:
+            self._on_audio_cancelled(job_id, job["title"])
+            return
+        control.cancel()
+        self._download_status(f"Cancelling conversion: {job['title']}")
+        self._sync_audio_progress()
+
+    def _drain_audio_progress(self) -> None:
+        changed = False
+        status = None
+        while True:
+            try:
+                job_id, percent = self._audio_progress.get_nowait()
+            except Empty:
+                break
+            job = self._audio_jobs.get(job_id)
+            if job is None:
+                continue
+            job["percent"] = percent
+            job["started"] = True
+            changed = True
+            if not job.get("paused") and not job.get("cancelling"):
+                status = f"Converting: {job['title']} · {percent:.0f}%"
+        if changed:
+            self._sync_audio_progress()
+        if status is not None:
+            self._download_status(status)
+
+    def _sync_audio_progress(self) -> None:
+        active = self._audio_jobs.get(self._audio_active or "")
+        if active is not None:
+            parts = []
+            if active.get("cancelling"):
+                parts.append("Cancelling…")
+            else:
+                control = active.get("control")
+                paused = bool(control is not None and control.paused)
+                active["paused"] = paused
+                if paused:
+                    parts.append("Paused")
+                elif not active.get("started"):
+                    parts.append("Converting…")
+                fmt = active.get("format") or "mp3"
+                bitrate = active.get("bitrate") or 0
+                label = " → " + fmt.upper()
+                if bitrate:
+                    label += f" {bitrate} kbps"
+                parts.append(label.strip())
+                total = int(active.get("total", 1))
+                if total > 1:
+                    parts.append(f"{int(active.get('index', 1))} of {total}")
+                queued = len(self._audio_queue)
+                if queued:
+                    parts.append(f"{queued} queued")
+            active["detail"] = " · ".join(parts)
+        downloads = self._panels.get("Downloads")
+        if downloads is not None:
+            downloads.update_progress({**self._download_jobs, **self._audio_jobs})
+
+    def _cancel_audio_for_close(self) -> None:
+        """Stop active conversion but keep completed audio files."""
+        active_job = self._audio_jobs.get(self._audio_active or "")
+        if active_job is not None:
+            control = active_job.get("control")
+            if not active_job.get("cancelling") and control is not None:
+                try:
+                    control.interrupt()
+                except OSError:
+                    pass
+        self._audio_jobs.clear()
+        self._audio_queue.clear()
+        self._audio_active = None
+        self._audio_active_task = None
 
     # -------------------------------------------------------------- downloads
     def _make_thumbnail(self, data: bytes, size: tuple[int, int]):
@@ -1362,7 +1786,22 @@ class App(ctk.CTk):
         )
 
     def _toggle_pause_download(self, job_id: str) -> None:
-        """Pause or resume the active download process."""
+        """Pause or resume the active download or audio conversion."""
+        if job_id in self._audio_jobs:
+            job = self._audio_jobs.get(job_id)
+            if job is None or job.get("cancelling"):
+                return
+            control = job.get("control")
+            if control is None:
+                return
+            if control.paused:
+                control.resume()
+                self._download_status(f"Resumed: {job['title']}")
+            else:
+                control.pause()
+                self._download_status(f"Paused: {job['title']}")
+            self._sync_audio_progress()
+            return
         job = self._download_jobs.get(job_id)
         if job is None or job.get("cancelling"):
             return
@@ -1378,7 +1817,10 @@ class App(ctk.CTk):
         self._sync_download_progress()
 
     def _cancel_download(self, job_id: str) -> None:
-        """Cancel the active download (partial files are cleaned up)."""
+        """Cancel the active download or conversion (partial files cleaned up)."""
+        if job_id in self._audio_jobs:
+            self._cancel_audio_conversion(job_id)
+            return
         job = self._download_jobs.get(job_id)
         if job is None or job.get("cancelling"):
             return
@@ -1462,7 +1904,7 @@ class App(ctk.CTk):
             active["detail"] = " · ".join(parts)
         downloads = self._panels.get("Downloads")
         if downloads is not None:
-            downloads.update_progress(self._download_jobs)
+            downloads.update_progress({**self._download_jobs, **self._audio_jobs})
 
     def _download_status(self, text: str) -> None:
         self.header_subtitle.set_text(text)
@@ -1799,6 +2241,7 @@ class App(ctk.CTk):
         self.video_view.grid_configure(column=0, row=0, columnspan=3, rowspan=1,
                                        padx=0, pady=0, sticky="nsew")
         self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
+        self._refresh_video()
 
     def _fit_normal_player(self) -> None:
         if self._player_fullscreen or self._closing:
@@ -1808,6 +2251,7 @@ class App(ctk.CTk):
         self.content.grid_columnconfigure(2, weight=0, minsize=0)
         self.video_view.grid_configure(column=1, row=0, columnspan=1,
                                        padx=(0, 10), pady=0, sticky="nsew")
+        self._refresh_video()
 
     # -------------------------------------------------------------- shortcuts
     @staticmethod
@@ -1938,6 +2382,7 @@ class App(ctk.CTk):
         self.controller.pump()
         self._on_state_changed()
         self._drain_download_progress()
+        self._drain_audio_progress()
         try:
             self._pump_id = self.after(_PUMP_MS, self._pump)
         except tk.TclError:
@@ -1999,6 +2444,14 @@ class App(ctk.CTk):
                 return
         self._closing = True
         self._cancel_downloads_for_close()
+        self._cancel_audio_for_close()
+        if self._mini_mode:
+            try:
+                self._remember_mini_size(
+                    self.winfo_width(), self.winfo_height(),
+                )
+            except tk.TclError:
+                pass
         # In full screen the window is the display size; remember the normal
         # window's geometry instead so the next launch isn't full-screen sized.
         # Likewise don't persist a maximized window's size, or every launch
@@ -2034,6 +2487,14 @@ class App(ctk.CTk):
             except tk.TclError:
                 pass
             self._pump_id = None
+        for attr in ("_stage_resize_after", "_mini_save_after"):
+            after_id = getattr(self, attr, None)
+            if after_id is not None:
+                try:
+                    self.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
         if self._copy_after is not None:
             try:
                 self.after_cancel(self._copy_after)

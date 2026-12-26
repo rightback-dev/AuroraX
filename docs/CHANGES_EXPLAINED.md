@@ -1386,3 +1386,61 @@ clipping its edges. The spacer is now an empty weighted column, keeping the
 four icon buttons full-width, with slightly tighter row padding and a 42 px
 limit entry so everything fits inside the panel. The integration test asserts
 that each action button renders at least its requested width.
+
+### 11.17 Resize the mini player and keep its size
+
+The mini player is no longer fixed at 340×230. You can drag any edge or corner
+of the small window to make it wider or taller (or snap it back smaller). The
+app remembers that size in `settings.json` (`mini_width` and `mini_height`) so
+the next launch opens the mini player at the same size, while the normal
+window still remembers its own separate geometry. Resizing is clamped to
+sensible bounds — at least 280×190 and no larger than the screen or the global
+1600×1200 limit — so the transport controls and artwork always stay usable. A
+saved size is written shortly after you finish dragging (debounced) and again
+when closing, so an abrupt exit does not lose it.
+
+### 11.18 Sharper, larger player artwork
+
+In audio-only mode (or when an audio file shows cover art) the player artwork
+used to be capped at 120 px in the normal window and 90 px in mini mode. It is
+now sized responsively from the actual player stage: modest in a normal
+window, larger in full screen, and scaling as you resize the mini player, with
+a small 4 px step so dragging does not constantly decode new images. Logo and
+cover images fetched from the internet are cached at up to 1024 px (under a
+new cache version) and scaled down to the target size on screen, so the larger
+artwork stays crisp instead of looking pixelated. The animated music GIF and
+the no-cover placeholder follow the same sizing rules.
+
+### 11.19 Convert videos to audio
+
+You can now turn videos into audio files without touching the source videos:
+
+- **Where:** right-click a local video row in any list (Playlist, Folder,
+  Recent, Favorites, Downloads, Watch Later, or YouTube results) → **Convert
+  to audio…**. If nothing convertible is selected, the same menu offers
+  **Choose video file to convert…** to pick files from disk. You can also
+  right-click the video currently playing on the player stage to convert it.
+  Multi-select batches show **Convert N videos to audio…** and queue one after
+  another.
+- **Options:** the dialog defaults to **MP3 at 192 kbps** and also offers M4A
+  (AAC), OGG (Vorbis), Opus, FLAC (lossless) and WAV (lossless), with bitrate
+  choices appropriate to each format. Lossless choices disable the bitrate
+  selector.
+- **Output:** converted files go into `<Downloads>/Audio` (inside your
+  configured download folder, e.g. `~/Downloads/AuroraX/Audio`). If a file with
+  the same name already exists, AuroraX picks `Name (2).mp3`, `Name (3).mp3`,
+  and so on — the original video and earlier audio files are left alone.
+- **Progress and errors:** conversion runs in the background, appears in the
+  header and Downloads progress rows, and can be paused, resumed or cancelled
+  like a download. YouTube results use `yt-dlp` with audio extraction. Clear
+  messages explain when `ffmpeg` (or `yt-dlp` for YouTube) is missing or when
+  a selected file is not a valid video.
+
+### 11.20 YouTube Select all now toggles off
+
+On the YouTube tab, clicking **Select all** selects every result. When all
+results are already selected, the same button now deselects them all instead
+of doing nothing. The button tooltip changes between *Select all results* and
+*Deselect all results*, and the status line confirms how many results were
+selected or deselected. Selecting a subset by hand switches the button back to
+select-all for the next click.

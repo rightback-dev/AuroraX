@@ -68,6 +68,46 @@ def test_build_download_command_uses_selected_quality_and_folder(monkeypatch):
     assert cmd[-1] == "https://youtu.be/abc123"
 
 
+def test_build_download_command_audio_conversion_options(monkeypatch):
+    monkeypatch.setattr(
+        "aurorax.services.downloads.ytdlp_executable", lambda: "yt-dlp",
+    )
+    template = "/tmp/Audio/Title.%(ext)s"
+    mp3 = build_download_command(
+        "https://youtu.be/abc123", "/tmp/Audio", "720p", kind="audio_only",
+        audio_format="mp3", audio_bitrate=256, output_template=template,
+    )
+    assert mp3[mp3.index("--extract-audio")] == "--extract-audio"
+    assert mp3[mp3.index("--audio-format") + 1] == "mp3"
+    assert mp3[mp3.index("--audio-quality") + 1] == "256K"
+    assert mp3[mp3.index("-o") + 1] == template
+    assert mp3[-3:] == ["-o", template, "https://youtu.be/abc123"]
+    assert "--merge-output-format" not in mp3
+
+    # Every supported format maps to its yt-dlp extractor name; lossless
+    # formats omit the lossy bitrate flag.
+    for audio_format, expected in (
+        ("m4a", "m4a"), ("ogg", "vorbis"), ("opus", "opus"),
+        ("flac", "flac"), ("wav", "wav"),
+    ):
+        cmd = build_download_command(
+            "https://youtu.be/abc123", "/tmp/Audio", "720p",
+            kind="audio_only", audio_format=audio_format, audio_bitrate=192,
+        )
+        assert cmd[cmd.index("--audio-format") + 1] == expected
+        if audio_format in ("flac", "wav"):
+            assert "--audio-quality" not in cmd
+        else:
+            assert cmd[cmd.index("--audio-quality") + 1] == "192K"
+
+    # Without audio options the download path is unchanged.
+    plain = build_download_command(
+        "https://youtu.be/abc123", "/tmp/Audio", "720p", kind="audio_only",
+    )
+    assert "--extract-audio" not in plain
+    assert "--audio-quality" not in plain
+
+
 def test_safe_folder_name_sanitizes_playlist_titles():
     assert safe_folder_name("Morning Lo-Fi") == "Morning Lo-Fi"
     assert safe_folder_name("  AC/DC: Live?  ") == "AC_DC_ Live"

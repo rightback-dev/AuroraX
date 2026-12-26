@@ -287,6 +287,105 @@ class DownloadOptionsDialog(_ModalDialog):
         })
 
 
+class AudioConvertDialog(_ModalDialog):
+    """Choose audio format/quality for a video -> audio conversion."""
+
+    def __init__(
+        self, parent, title: str = "Convert to audio", *,
+        count: int = 1, output_dir=None, source_title: str | None = None,
+    ) -> None:
+        from aurorax.services.audio_convert import (
+            AUDIO_FORMAT_ORDER,
+            AUDIO_FORMATS,
+            normalize_bitrate,
+        )
+
+        super().__init__(parent, "Convert to Audio")
+        self._format_defs = {
+            key: AUDIO_FORMATS[key] for key in AUDIO_FORMAT_ORDER
+        }
+        self._format_by_label = {
+            fmt.label: fmt for fmt in self._format_defs.values()
+        }
+        self._normalize_bitrate = normalize_bitrate
+        if count <= 1 and source_title:
+            heading = f"Convert “{source_title}”"
+        elif count > 1:
+            heading = f"Convert {count} videos"
+        else:
+            heading = title
+        message = "Choose the audio format. Source videos are kept."
+        if output_dir is not None:
+            message += f"\nAudio is saved to: {output_dir}"
+        self._header("headset", heading, message, tone="accent")
+
+        ctk.CTkLabel(
+            self._body, text="FORMAT", anchor="w", font=theme.font(10, "bold"),
+            text_color=theme.TEXT_DIM,
+        ).grid(row=1, column=0, sticky="w", pady=(16, 4))
+        default_format = self._format_defs["mp3"]
+        self.format_var = ctk.StringVar(value=default_format.label)
+        self.format_menu = ctk.CTkOptionMenu(
+            self._body, values=list(self._format_by_label),
+            variable=self.format_var, command=self._on_format_change,
+            width=_BODY_WIDTH, height=34, corner_radius=10,
+            font=theme.font(11), dropdown_font=theme.font(11),
+            fg_color=theme.SURFACE_3, button_color=theme.BORDER,
+            button_hover_color=theme.SURFACE_2, text_color=theme.TEXT,
+            dropdown_fg_color=theme.SURFACE_2,
+            dropdown_hover_color=theme.SURFACE_3,
+            dropdown_text_color=theme.TEXT, dynamic_resizing=False,
+        )
+        self.format_menu.grid(row=2, column=0, sticky="ew")
+
+        ctk.CTkLabel(
+            self._body, text="QUALITY", anchor="w", font=theme.font(10, "bold"),
+            text_color=theme.TEXT_DIM,
+        ).grid(row=3, column=0, sticky="w", pady=(14, 4))
+        self.bitrate_var = ctk.StringVar(value=f"{default_format.default_bitrate} kbps")
+        self.bitrate_menu = ctk.CTkOptionMenu(
+            self._body,
+            values=[f"{rate} kbps" for rate in default_format.bitrates],
+            variable=self.bitrate_var, width=_BODY_WIDTH, height=34,
+            corner_radius=10, font=theme.font(11), dropdown_font=theme.font(11),
+            fg_color=theme.SURFACE_3, button_color=theme.BORDER,
+            button_hover_color=theme.SURFACE_2, text_color=theme.TEXT,
+            dropdown_fg_color=theme.SURFACE_2,
+            dropdown_hover_color=theme.SURFACE_3,
+            dropdown_text_color=theme.TEXT, dynamic_resizing=False,
+        )
+        self.bitrate_menu.grid(row=4, column=0, sticky="ew")
+        self._footer([("Cancel", None), ("Convert", "ok")], row=5, bind_return=True)
+
+    def _on_format_change(self, label: str) -> None:
+        fmt = self._format_by_label.get(label)
+        if fmt is None:
+            return
+        try:
+            self.format_var.set(label)
+        except tk.TclError:
+            pass
+        if fmt.lossless:
+            labels = ["Lossless"]
+            value = "Lossless"
+        else:
+            labels = [f"{rate} kbps" for rate in fmt.bitrates]
+            value = f"{fmt.default_bitrate} kbps"
+        try:
+            self.bitrate_menu.configure(values=labels, state="disabled" if fmt.lossless else "normal")
+            self.bitrate_var.set(value)
+        except tk.TclError:
+            pass
+
+    def _ok(self) -> None:
+        fmt = self._format_by_label.get(self.format_var.get())
+        if fmt is None:
+            fmt = self._format_defs["mp3"]
+        raw_bitrate = self.bitrate_var.get()
+        bitrate = self._normalize_bitrate(fmt.key, raw_bitrate)
+        self._finish({"format": fmt.key, "bitrate": bitrate})
+
+
 def show_error(parent, title: str, message: str) -> None:
     MessageDialog(parent, title, message, kind="error").show()
 

@@ -3432,6 +3432,7 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
     from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
     from aurorax.ui import theme
     from aurorax.ui.main_window import App
+    from aurorax.ui.video_view import art_size_for_stage
 
     try:
         app = App(headless=True)
@@ -3488,12 +3489,18 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
         assert bar._audio_only_tooltip._text == "Back to video + audio"
         view = app.video_view
         assert view._art_visible is True
-        assert view._art_max_size == 120
+        normal_size = app._audio_art_size()
+        assert normal_size == art_size_for_stage(
+            view.winfo_width(), view.winfo_height(),
+        )
+        assert normal_size >= 140
+        assert view._art_max_size == normal_size
         assert max(
             max(frame.width(), frame.height()) for frame in view._art._frames
-        ) == 120
+        ) == normal_size
 
-        # Mini mode docks the same toggle and caps the GIF smaller.
+        # Mini mode docks the same toggle and scales the GIF down with the
+        # smaller stage (while staying above a readable floor).
         app._toggle_mini_mode()
         app.update_idletasks()
         app.update()
@@ -3501,10 +3508,15 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
         assert app._mini_btn_audio_only._image is app._icons["video"]
         assert app._mini_btn_audio_only.cget("state") == "normal"
         assert app._mini_btn_audio_only.cget("fg_color") == theme.ACCENT_SOFT
-        assert view._art_max_size == 90
+        mini_size = app._audio_art_size()
+        assert mini_size == art_size_for_stage(
+            view.winfo_width(), view.winfo_height(), mini=True,
+        )
+        assert 96 <= mini_size < normal_size
+        assert view._art_max_size == mini_size
         assert max(
             max(frame.width(), frame.height()) for frame in view._art._frames
-        ) == 90
+        ) == mini_size
 
         app._mini_btn_audio_only.invoke()
         assert app.controller.audio_only is False
@@ -3515,16 +3527,25 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
         app._exit_mini_mode()
         app.update_idletasks()
         app.update()
-        assert view._art_max_size == 120
+        assert app._audio_art_size() == normal_size
+        assert view._art_max_size == normal_size
 
         # The full-screen overlay reuses ControlBar and toggles audio-only
-        # without leaving full screen; artwork stays visible in full screen.
+        # without leaving full screen; artwork stays visible in full screen
+        # and grows generously with the stage.
         bar.btn_audio_only.invoke()
         assert app.controller.audio_only_override is True
         app._toggle_player_fullscreen()
         app.update_idletasks()
         app.update()
         assert app._player_fullscreen is True
+        fullscreen_size = app._audio_art_size()
+        assert fullscreen_size == art_size_for_stage(
+            view.winfo_width(), view.winfo_height(), fullscreen=True,
+        )
+        assert 240 <= fullscreen_size and fullscreen_size > normal_size
+        assert view._art_max_size == fullscreen_size
+        assert view._art_visible is True
         overlay = view._overlay
         assert overlay is not None
         assert overlay.btn_audio_only._image is app._icons["video"]
@@ -3565,6 +3586,7 @@ def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, mo
     monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
     from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
     from aurorax.ui.main_window import App
+    from aurorax.ui.video_view import art_size_for_stage
 
     try:
         app = App(headless=True)
@@ -3589,45 +3611,1080 @@ def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, mo
         app.update()
 
         view = app.video_view
-        assert app._audio_art_size() == 120
+        normal_size = app._audio_art_size()
+        assert normal_size == art_size_for_stage(
+            view.winfo_width(), view.winfo_height(),
+        )
+        assert normal_size >= 140
         assert view._art_visible is True
-        assert view._art_max_size == 120
+        assert view._art_max_size == normal_size
         assert max(
             max(frame.width(), frame.height()) for frame in view._art._frames
-        ) == 120
+        ) == normal_size
 
         app._toggle_mini_mode()
         app.update_idletasks()
         app.update()
-        assert app._audio_art_size() == 90
+        mini_size = app._audio_art_size()
+        assert mini_size == art_size_for_stage(
+            view.winfo_width(), view.winfo_height(), mini=True,
+        )
+        assert 96 <= mini_size < normal_size
         assert view._art_visible is True
-        assert view._art_max_size == 90
+        assert view._art_max_size == mini_size
         assert max(
             max(frame.width(), frame.height()) for frame in view._art._frames
-        ) == 90
+        ) == mini_size
+
+        # Dragging the mini player larger scales the animated artwork up
+        # immediately once the queued stage-resize callback runs.
+        app.geometry("800x600+60+60")
+        app.update_idletasks()
+        app.update()
+        app.update_idletasks()
+        resized_size = app._audio_art_size()
+        assert resized_size > mini_size
+        assert view._art_max_size == resized_size
+        assert max(
+            max(frame.width(), frame.height()) for frame in view._art._frames
+        ) == resized_size
 
         app._exit_mini_mode()
         app.update_idletasks()
         app.update()
-        assert view._art_max_size == 120
+        app.update_idletasks()
+        assert app._audio_art_size() == normal_size
+        assert view._art_max_size == normal_size
 
         # With animated artwork off, the no-cover placeholder tile is smaller
-        # too and gets the same responsive mini-mode cap.
+        # too and gets the same responsive sizing in every mode.
         app.settings.show_audio_art = False
         app._refresh_video()
         app.update_idletasks()
         app.update()
         assert view._art_visible is False
         assert view._logo_image is not None
-        assert view._logo_image.width() == 120
-        assert view._logo_image.height() == 120
+        assert view._logo_image.width() == normal_size
+        assert view._logo_image.height() == normal_size
 
         app._toggle_mini_mode()
         app.update_idletasks()
         app.update()
+        mini_size = app._audio_art_size()
         assert view._logo_image is not None
-        assert view._logo_image.width() == 90
-        assert view._logo_image.height() == 90
+        assert view._logo_image.width() == mini_size
+        assert view._logo_image.height() == mini_size
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_mini_player_resize_bounds_and_persistence(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import json
+    import time
+
+    from aurorax.storage.settings import (
+        MINI_MAX_HEIGHT,
+        MINI_MAX_WIDTH,
+        MINI_MIN_HEIGHT,
+        MINI_MIN_WIDTH,
+    )
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        app.update()
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert app._mini_mode is True
+        assert tuple(bool(value) for value in app.resizable()) == (True, True)
+        assert (app._min_width, app._min_height) == (
+            MINI_MIN_WIDTH, MINI_MIN_HEIGHT,
+        )
+        screen_w, screen_h = app.winfo_screenwidth(), app.winfo_screenheight()
+        assert (app._max_width, app._max_height) == (
+            min(MINI_MAX_WIDTH, screen_w), min(MINI_MAX_HEIGHT, screen_h),
+        )
+
+        # Dragging the mini window larger persists the new size (debounced)
+        # into settings without waiting for a close.
+        app.geometry("480x320+80+80")
+        app.update_idletasks()
+        app.update()
+        assert (app.winfo_width(), app.winfo_height()) == (480, 320)
+        for _ in range(80):
+            if app._mini_save_after is None:
+                break
+            time.sleep(0.01)
+            app.update()
+        assert app._mini_save_after is None
+        assert (app.settings.mini_width, app.settings.mini_height) == (480, 320)
+        stored = json.loads(app._settings_store.path.read_text(encoding="utf-8"))
+        assert (stored["mini_width"], stored["mini_height"]) == (480, 320)
+
+        # Shrinking stops at the minimum size; oversized values are clamped to
+        # the screen and global maximums.
+        app.geometry("100x100+80+80")
+        app.update_idletasks()
+        app.update()
+        assert (app.winfo_width(), app.winfo_height()) == (
+            MINI_MIN_WIDTH, MINI_MIN_HEIGHT,
+        )
+        assert (app.settings.mini_width, app.settings.mini_height) == (
+            MINI_MIN_WIDTH, MINI_MIN_HEIGHT,
+        )
+        app._remember_mini_size(9999, 9999)
+        assert (app.settings.mini_width, app.settings.mini_height) == (
+            min(MINI_MAX_WIDTH, screen_w), min(MINI_MAX_HEIGHT, screen_h),
+        )
+
+        # Leave the stored size at 480x320 and close while still in mini mode.
+        app._remember_mini_size(480, 320)
+        app.geometry("480x320+80+80")
+        app.update_idletasks()
+        app.update()
+        assert (app.settings.mini_width, app.settings.mini_height) == (480, 320)
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+    app2 = App(headless=True)
+    try:
+        app2.settings.confirm_exit = False
+        app2.update_idletasks()
+        app2.update()
+        assert (app2.settings.mini_width, app2.settings.mini_height) == (480, 320)
+        # The normal window geometry is restored separately from the mini size.
+        assert app2.winfo_width() >= 880 and app2.winfo_height() >= 560
+        app2._toggle_mini_mode()
+        app2.update_idletasks()
+        app2.update()
+        assert (app2.winfo_width(), app2.winfo_height()) == (480, 320)
+        app2._exit_mini_mode()
+    finally:
+        app2._on_close()
+        gc.unfreeze()
+
+
+def test_responsive_high_res_cover_artwork_in_all_player_modes(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import time
+    from dataclasses import replace
+
+    from PIL import Image
+
+    from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
+    from aurorax.ui.main_window import App
+    from aurorax.ui.video_view import art_size_for_stage
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.settings.show_audio_art = True
+        app.update_idletasks()
+        app.update()
+        cover = tmp_path / "large-cover.png"
+        Image.new("RGB", (1400, 1400), (32, 96, 168)).save(cover)
+        cover_bytes = cover.read_bytes()
+
+        track = replace(
+            MediaItem.from_uri(
+                "/music/Album Track.mp3", "Album Track", kind=MediaKind.AUDIO,
+            ),
+            logo=str(cover),
+        )
+        app.controller.queue.load([track])
+        app.controller._status = PlaybackStatus.PLAYING
+        app.controller._audio_only = True
+        app.controller._current_has_video = False
+        app.controller._notify()
+        app.update_idletasks()
+        app.update()
+
+        view = app.video_view
+        normal_size = app._audio_art_size()
+        assert normal_size == art_size_for_stage(
+            view.winfo_width(), view.winfo_height(),
+        )
+        assert 140 <= normal_size <= 420
+        assert view._logo_image is not None
+        assert view._logo_image.width() == normal_size
+        assert view._logo_image.height() == normal_size
+        assert view._art_visible is False
+
+        # A cached 1024 px remote source is reused intact and rendered at the
+        # larger target size instead of being downsampled to an old 160 px cap.
+        url = "https://example.com/art/hi-res-cover.png"
+        cached = app.logos._path_for(url)
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGBA", (1024, 512), (190, 64, 42, 255)).save(
+            cached, format="PNG",
+        )
+        cached_bytes = cached.read_bytes()
+        with Image.open(cached) as cached_image:
+            assert cached_image.size == (1024, 512)
+        remote_track = replace(track, uri="https://example.com/stream", logo=url)
+        app.controller.queue.load([remote_track])
+        app.controller._status = PlaybackStatus.PLAYING
+        app.controller._audio_only = True
+        app.controller._current_has_video = False
+        app.controller._notify()
+        app.update_idletasks()
+        app.update()
+        assert view._logo_image.width() == normal_size
+        assert view._logo_image.height() == normal_size
+        assert cached.read_bytes() == cached_bytes
+        with Image.open(cached) as cached_image:
+            assert cached_image.size == (1024, 512)
+
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        mini_size = app._audio_art_size()
+        assert mini_size == art_size_for_stage(
+            view.winfo_width(), view.winfo_height(), mini=True,
+        )
+        assert 96 <= mini_size < normal_size
+        assert view._logo_image.width() == mini_size
+        assert view._logo_image.height() == mini_size
+
+        app.geometry("800x600+60+60")
+        app.update_idletasks()
+        app.update()
+        resized_size = app._audio_art_size()
+        for _ in range(60):
+            app.update_idletasks()
+            app.update()
+            if view._logo_image.width() == resized_size:
+                break
+            time.sleep(0.01)
+        assert resized_size > mini_size
+        assert view._logo_image.width() == resized_size
+        assert view._logo_image.height() == resized_size
+
+        app._exit_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert app._audio_art_size() == normal_size
+        assert view._logo_image.width() == normal_size
+
+        app._toggle_player_fullscreen()
+        app.update_idletasks()
+        app.update()
+        fullscreen_size = app._audio_art_size()
+        assert fullscreen_size == art_size_for_stage(
+            view.winfo_width(), view.winfo_height(), fullscreen=True,
+        )
+        assert fullscreen_size >= 240 and fullscreen_size > normal_size
+        assert view._logo_image.width() == fullscreen_size
+        assert view._logo_image.height() == fullscreen_size
+        assert cover.read_bytes() == cover_bytes
+
+        app._exit_player_fullscreen()
+        app.update_idletasks()
+        app.update()
+        assert app._audio_art_size() == normal_size
+        assert view._logo_image.width() == normal_size
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_audio_convert_dialog_defaults_and_format_switching(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        output_dir = tmp_path / "Downloads" / "Audio"
+        dialog = dialogs.AudioConvertDialog(
+            app, count=1, output_dir=output_dir, source_title="Holiday Clip",
+        )
+        try:
+            dialog.update_idletasks()
+            assert dialog.format_var.get() == "MP3"
+            assert dialog.bitrate_var.get() == "192 kbps"
+            assert dialog._format_by_label["MP3"].key == "mp3"
+            assert list(dialog._format_by_label)[0] == "MP3"
+            assert {"M4A (AAC)", "OGG (Vorbis)", "Opus", "FLAC (lossless)",
+                    "WAV (lossless)"} <= set(dialog._format_by_label)
+            assert dialog.bitrate_menu.cget("state") == "normal"
+
+            dialog._on_format_change("FLAC (lossless)")
+            assert dialog.bitrate_var.get() == "Lossless"
+            assert dialog.bitrate_menu.cget("state") == "disabled"
+            dialog._on_format_change("WAV (lossless)")
+            assert dialog.bitrate_var.get() == "Lossless"
+            assert dialog.bitrate_menu.cget("state") == "disabled"
+
+            dialog._on_format_change("Opus")
+            assert dialog.bitrate_var.get() == "192 kbps"
+            assert dialog.bitrate_menu.cget("state") == "normal"
+            assert list(dialog.bitrate_menu.cget("values")) == [
+                "96 kbps", "128 kbps", "160 kbps", "192 kbps",
+            ]
+            dialog._invoke("ok")
+            assert dialog.result == {"format": "opus", "bitrate": 192}
+        finally:
+            if dialog.winfo_exists():
+                dialog.destroy()
+
+        # Selecting a non-default bitrate and container returns both choices.
+        dialog = dialogs.AudioConvertDialog(
+            app, count=2, output_dir=output_dir,
+        )
+        try:
+            dialog._on_format_change("M4A (AAC)")
+            dialog.bitrate_var.set("256 kbps")
+            dialog._invoke("ok")
+            assert dialog.result == {"format": "m4a", "bitrate": 256}
+        finally:
+            if dialog.winfo_exists():
+                dialog.destroy()
+
+        # Lossless formats send bitrate 0 regardless of the visible label.
+        dialog = dialogs.AudioConvertDialog(
+            app, count=1, output_dir=output_dir, source_title="Clip",
+        )
+        try:
+            dialog._on_format_change("FLAC (lossless)")
+            dialog._invoke("ok")
+            assert dialog.result == {"format": "flac", "bitrate": 0}
+        finally:
+            if dialog.winfo_exists():
+                dialog.destroy()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_context_menu_file_picker_and_stage_audio_conversion(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import time
+    from pathlib import Path
+    from tkinter import filedialog
+    from types import SimpleNamespace
+
+    import customtkinter as ctk
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.services import audio_convert
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+    from aurorax.ui.popup_menu import PopupMenu
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        downloads = tmp_path / "downloads"
+        downloads.mkdir()
+        app.settings.download_dir = str(downloads)
+        media_dir = tmp_path / "media"
+        media_dir.mkdir()
+        first_video = media_dir / "Holiday Clip.mp4"
+        first_video.write_bytes(b"source-video-one")
+        second_video = media_dir / "Second Clip.mkv"
+        second_video.write_bytes(b"source-video-two")
+        audio_file = media_dir / "Song.mp3"
+        audio_file.write_bytes(b"audio-source")
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.ffmpeg_executable",
+            lambda: "/usr/bin/ffmpeg",
+        )
+        app.update_idletasks()
+        app.update()
+
+        def wait_for(predicate, timeout=6.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                app.tasks._poll()
+                app.update_idletasks()
+                app.update()
+                if predicate():
+                    return True
+                time.sleep(0.01)
+            return predicate()
+
+        converted = []
+
+        def fake_convert(
+            source, output_dir, audio_format="mp3", bitrate=192, *,
+            on_progress=None, control=None, output_stem=None,
+        ):
+            source = Path(source)
+            output_dir = Path(output_dir)
+            original = source.read_bytes()
+            if on_progress is not None:
+                on_progress(40.0)
+                on_progress(100.0)
+            fmt = audio_convert.format_for(audio_format)
+            rate = audio_convert.normalize_bitrate(fmt.key, bitrate)
+            output_dir.mkdir(parents=True, exist_ok=True)
+            output = audio_convert.unique_output_path(
+                output_dir, output_stem or source.stem, fmt.extension,
+            )
+            output.write_bytes(b"converted:" + original)
+            converted.append({
+                "source": source, "output_dir": output_dir,
+                "format": fmt.key, "bitrate": rate, "output": output,
+            })
+            return output
+
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.convert_to_audio", fake_convert,
+        )
+        shown_dialogs = []
+
+        def fake_dialog_show(dialog):
+            shown_dialogs.append((
+                dialog.format_var.get(), dialog.bitrate_var.get(),
+                list(dialog._format_by_label),
+            ))
+            dialog.destroy()
+            return {"format": "mp3", "bitrate": 192}
+
+        monkeypatch.setattr(dialogs.AudioConvertDialog, "show", fake_dialog_show)
+        captured = []
+        monkeypatch.setattr(
+            PopupMenu, "show_at", lambda menu, _x, _y: captured.append(menu),
+        )
+
+        def buttons_in(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ctk.CTkButton):
+                    yield child
+                yield from buttons_in(child)
+
+        def labels_in(menu):
+            return [button.cget("text") for button in buttons_in(menu)]
+
+        def click(menu, label):
+            next(
+                button for button in buttons_in(menu)
+                if button.cget("text") == label
+            ).invoke()
+
+        items = (
+            MediaItem.from_path(first_video),
+            MediaItem.from_path(audio_file),
+            MediaItem.from_path(second_video),
+        )
+        lv = app.playlist_panel.list_view
+        lv.set_items(items)
+        app.update_idletasks()
+        app.update()
+
+        # Single local video: context menu offers conversion, dialog defaults
+        # to MP3 192 kbps, and output lands in Downloads/Audio.
+        lv.set_selected_indices([0])
+        lv._on_right_click(SimpleNamespace(x=120, y=22, x_root=20, y_root=20))
+        labels = labels_in(captured[-1])
+        assert "Convert to audio…" in labels
+        assert "Choose video file to convert…" in labels
+        click(captured[-1], "Convert to audio…")
+        assert wait_for(lambda: len(converted) == 1 and not app._audio_jobs)
+        assert shown_dialogs == [(
+            "MP3", "192 kbps",
+            ["MP3", "M4A (AAC)", "OGG (Vorbis)", "Opus",
+             "FLAC (lossless)", "WAV (lossless)"],
+        )]
+        first = converted[0]
+        assert first["source"] == first_video
+        assert first["output_dir"] == downloads / "Audio"
+        assert (first["format"], first["bitrate"]) == ("mp3", 192)
+        assert first["output"] == downloads / "Audio" / "Holiday Clip.mp3"
+        assert first["output"].read_bytes() == b"converted:source-video-one"
+        assert first_video.read_bytes() == b"source-video-one"
+        assert "Converted: Holiday Clip.mp3" in app.header_subtitle.full_text
+
+        # Converting the same source again never overwrites the first file.
+        lv.set_selected_indices([0])
+        lv._on_right_click(SimpleNamespace(x=120, y=22, x_root=20, y_root=20))
+        click(captured[-1], "Convert to audio…")
+        assert wait_for(lambda: len(converted) == 2 and not app._audio_jobs)
+        assert converted[1]["output"] == (
+            downloads / "Audio" / "Holiday Clip (2).mp3"
+        )
+        assert first["output"].read_bytes() == b"converted:source-video-one"
+        assert converted[1]["output"].read_bytes() == b"converted:source-video-one"
+
+        # Mixed batch: only local videos are counted/queued; audio items are
+        # ignored while the menu still offers the file picker.
+        lv.set_selected_indices([0, 1, 2])
+        lv._on_right_click(SimpleNamespace(x=120, y=22, x_root=20, y_root=20))
+        labels = labels_in(captured[-1])
+        assert "Convert 2 videos to audio…" in labels
+        click(captured[-1], "Convert 2 videos to audio…")
+        assert wait_for(
+            lambda: len(converted) == 4 and not app._audio_jobs
+            and not app._audio_queue,
+        )
+        assert [entry["output"].name for entry in converted[2:]] == [
+            "Holiday Clip (3).mp3", "Second Clip.mp3",
+        ]
+        assert first_video.read_bytes() == b"source-video-one"
+        assert second_video.read_bytes() == b"source-video-two"
+
+        lv.set_selected_indices([1])
+        lv._on_right_click(SimpleNamespace(x=120, y=66, x_root=20, y_root=20))
+        labels = labels_in(captured[-1])
+        assert not any(label.startswith("Convert") and "video file" not in label
+                       for label in labels)
+        assert "Choose video file to convert…" in labels
+
+        # Empty list right-click and the file picker accept only real videos.
+        lv.set_selected_indices(())
+        lv._on_right_click(SimpleNamespace(x=120, y=900, x_root=20, y_root=20))
+        assert labels_in(captured[-1]) == ["Choose video file to convert…"]
+        missing = media_dir / "missing.mp4"
+        monkeypatch.setattr(
+            filedialog, "askopenfilenames",
+            lambda **_kw: [str(first_video), str(audio_file), str(missing)],
+        )
+        click(captured[-1], "Choose video file to convert…")
+        assert wait_for(lambda: len(converted) == 5 and not app._audio_jobs)
+        assert converted[4]["output"] == (
+            downloads / "Audio" / "Holiday Clip (4).mp3"
+        )
+        assert len(shown_dialogs) == 4
+
+        # Cancelling the picker or the dialog converts nothing.
+        monkeypatch.setattr(
+            filedialog, "askopenfilenames", lambda **_kw: (),
+        )
+        app._choose_video_to_convert()
+        assert len(converted) == 5 and len(shown_dialogs) == 4
+        monkeypatch.setattr(
+            dialogs.AudioConvertDialog, "show",
+            lambda dialog: dialog.destroy(),
+        )
+        app._convert_items_to_audio((MediaItem.from_path(first_video),))
+        assert len(converted) == 5 and not app._audio_jobs
+
+        # Right-clicking the player stage converts the currently loaded local
+        # video, and shows only the picker for a non-video item.
+        app.controller.queue.load([MediaItem.from_path(first_video)])
+        app.video_view._on_context_click(SimpleNamespace(x_root=33, y_root=44))
+        assert "Convert to audio…" in labels_in(captured[-1])
+        assert "Choose video file to convert…" in labels_in(captured[-1])
+        monkeypatch.setattr(
+            dialogs.AudioConvertDialog, "show", fake_dialog_show,
+        )
+        click(captured[-1], "Convert to audio…")
+        assert wait_for(lambda: len(converted) == 6 and not app._audio_jobs)
+        assert converted[5]["output"] == (
+            downloads / "Audio" / "Holiday Clip (5).mp3"
+        )
+
+        app.controller.queue.load([
+            MediaItem.from_uri(
+                "/music/song.mp3", "Song", kind=MediaKind.AUDIO,
+            )
+        ])
+        app.video_view._on_context_click(SimpleNamespace(x_root=33, y_root=44))
+        assert labels_in(captured[-1]) == ["Choose video file to convert…"]
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_downloads_panel_and_youtube_result_audio_conversion(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import time
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import customtkinter as ctk
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.services import audio_convert
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+    from aurorax.ui.popup_menu import PopupMenu
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        downloads = tmp_path / "downloads"
+        downloads.mkdir()
+        app.settings.download_dir = str(downloads)
+        app.settings.youtube_quality = "480p"
+        app.update_idletasks()
+        app.update()
+
+        def wait_for(predicate, timeout=6.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                app.tasks._poll()
+                app.update_idletasks()
+                app.update()
+                if predicate():
+                    return True
+                time.sleep(0.01)
+            return predicate()
+
+        def buttons_in(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ctk.CTkButton):
+                    yield child
+                yield from buttons_in(child)
+
+        def menu_buttons(menu):
+            return list(buttons_in(menu))
+
+        captured = []
+        monkeypatch.setattr(
+            PopupMenu, "show_at", lambda menu, _x, _y: captured.append(menu),
+        )
+        dialog_defaults = []
+
+        def fake_show(dialog):
+            dialog_defaults.append((
+                dialog.format_var.get(), dialog.bitrate_var.get(),
+            ))
+            dialog.destroy()
+            return {"format": "m4a", "bitrate": 256}
+
+        monkeypatch.setattr(dialogs.AudioConvertDialog, "show", fake_show)
+
+        # Downloads panel: a local video in the downloads folder can be
+        # converted via its shared right-click menu into Downloads/Audio.
+        root = app.settings.effective_download_dir
+        root.mkdir(parents=True, exist_ok=True)
+        local_video = root / "Downloaded Movie.mp4"
+        local_video.write_bytes(b"downloaded-video")
+        local_outputs = []
+
+        def fake_convert(source, output_dir, audio_format="mp3", bitrate=192, *,
+                         on_progress=None, control=None, output_stem=None):
+            output_dir = Path(output_dir)
+            output_dir.mkdir(parents=True, exist_ok=True)
+            out = audio_convert.unique_output_path(
+                output_dir, output_stem or Path(source).stem, ".mp3",
+            )
+            out.write_bytes(b"local-audio")
+            local_outputs.append((Path(source), output_dir, out))
+            if on_progress is not None:
+                on_progress(100.0)
+            return out
+
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.convert_to_audio", fake_convert,
+        )
+        downloads_panel = app._ensure_panel("Downloads")
+        downloads_panel.refresh()
+        index = next(
+            i for i, item in enumerate(downloads_panel.list_view.items)
+            if item.title == "Downloaded Movie"
+        )
+        downloads_panel.list_view.reveal_index(index)
+        downloads_panel.list_view._on_right_click(
+            SimpleNamespace(
+                x=120, y=22 + index * 44, x_root=20, y_root=20,
+            )
+        )
+        labels = [button.cget("text") for button in menu_buttons(captured[-1])]
+        assert "Convert to audio…" in labels
+        next(
+            button for button in menu_buttons(captured[-1])
+            if button.cget("text") == "Convert to audio…"
+        ).invoke()
+        assert wait_for(lambda: len(local_outputs) == 1 and not app._audio_jobs)
+        assert local_outputs[0] == (
+            local_video, root / "Audio", root / "Audio" / "Downloaded Movie.mp3",
+        )
+        assert local_outputs[0][2].read_bytes() == b"local-audio"
+        assert local_video.read_bytes() == b"downloaded-video"
+        downloads_panel.refresh()
+        converted_item = next(
+            item for item in downloads_panel.list_view.items
+            if item.title == "Downloaded Movie"
+            and item.group == "Audio"
+        )
+        assert converted_item.uri == str(root / "Audio" / "Downloaded Movie.mp3")
+
+        # YouTube results: right-click conversion calls yt-dlp audio extraction,
+        # uses the selected M4A/256 kbps options, and keeps collision-safe names.
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.ytdlp_command", lambda: ["yt-dlp"],
+        )
+        yt_calls = []
+
+        def fake_download(
+            url, folder, quality, *, kind="video", audio_format=None,
+            audio_bitrate=None, on_progress=None, control=None,
+            output_template=None,
+        ):
+            yt_calls.append({
+                "url": url, "folder": Path(folder), "quality": quality,
+                "kind": kind, "format": audio_format,
+                "bitrate": audio_bitrate, "template": output_template,
+            })
+            if on_progress is not None:
+                on_progress(100.0)
+            fmt = audio_convert.format_for(audio_format)
+            target = Path(output_template.replace("%(ext)s", fmt.extension.lstrip(".")))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"yt-audio")
+            return target
+
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.download_youtube", fake_download,
+        )
+        youtube = app._ensure_panel("YouTube")
+        app._select_section("YouTube")
+        app.update_idletasks()
+        app.update()
+        first_yt = MediaItem.from_uri(
+            "https://www.youtube.com/watch?v=vid12345678", "YouTube Clip",
+            kind=MediaKind.VIDEO,
+        )
+        playlist = MediaItem.from_uri(
+            "https://www.youtube.com/playlist?list=PLabc", "Mix Playlist",
+        )
+        second_yt = MediaItem.from_uri(
+            "https://www.youtube.com/watch?v=vid87654321", "Second YT",
+            kind=MediaKind.VIDEO,
+        )
+        youtube._set_results((first_yt, playlist, second_yt))
+        app.update_idletasks()
+        app.update()
+
+        # Playlist rows are not direct videos and do not offer conversion.
+        youtube.list_view.set_selected_indices([1])
+        youtube.list_view._on_right_click(
+            SimpleNamespace(x=120, y=66, x_root=20, y_root=20),
+        )
+        playlist_labels = [
+            button.cget("text") for button in menu_buttons(captured[-1])
+        ]
+        assert not any(
+            label.startswith("Convert to audio")
+            or label.startswith("Convert 1 video")
+            for label in playlist_labels
+        )
+
+        youtube.list_view.set_selected_indices([0])
+        youtube.list_view._on_right_click(
+            SimpleNamespace(x=120, y=22, x_root=20, y_root=20),
+        )
+        labels = [button.cget("text") for button in menu_buttons(captured[-1])]
+        assert "Convert to audio…" in labels
+        next(
+            button for button in menu_buttons(captured[-1])
+            if button.cget("text") == "Convert to audio…"
+        ).invoke()
+        assert wait_for(lambda: len(yt_calls) == 1 and not app._audio_jobs)
+        assert yt_calls[0] == {
+            "url": first_yt.uri,
+            "folder": downloads / "Audio",
+            "quality": "480p",
+            "kind": "audio_only",
+            "format": "m4a",
+            "bitrate": 256,
+            "template": str(downloads / "Audio" / "YouTube Clip.%(ext)s"),
+        }
+        yt_output = downloads / "Audio" / "YouTube Clip.m4a"
+        assert yt_output.read_bytes() == b"yt-audio"
+        assert "Converted: YouTube Clip.m4a" in app.header_subtitle.full_text
+
+        # A second conversion picks a collision-safe output template.
+        youtube.list_view.set_selected_indices([0])
+        youtube.list_view._on_right_click(
+            SimpleNamespace(x=120, y=22, x_root=20, y_root=20),
+        )
+        next(
+            button for button in menu_buttons(captured[-1])
+            if button.cget("text") == "Convert to audio…"
+        ).invoke()
+        assert wait_for(lambda: len(yt_calls) == 2 and not app._audio_jobs)
+        assert yt_calls[1]["template"] == str(
+            downloads / "Audio" / "YouTube Clip (2).%(ext)s"
+        )
+        assert (downloads / "Audio" / "YouTube Clip (2).m4a").read_bytes() == (
+            b"yt-audio"
+        )
+
+        # Multi-selected video results queue together and ignore the playlist.
+        youtube.list_view.set_selected_indices([0, 1, 2])
+        youtube.list_view._on_right_click(
+            SimpleNamespace(x=120, y=22, x_root=20, y_root=20),
+        )
+        labels = [button.cget("text") for button in menu_buttons(captured[-1])]
+        assert "Convert 2 videos to audio…" in labels
+        next(
+            button for button in menu_buttons(captured[-1])
+            if button.cget("text") == "Convert 2 videos to audio…"
+        ).invoke()
+        assert wait_for(
+            lambda: len(yt_calls) == 4 and not app._audio_jobs
+            and not app._audio_queue,
+        )
+        assert [call["url"] for call in yt_calls[2:]] == [
+            first_yt.uri, second_yt.uri,
+        ]
+        assert (downloads / "Audio" / "YouTube Clip (3).m4a").is_file()
+        assert (downloads / "Audio" / "Second YT.m4a").is_file()
+        assert dialog_defaults == [("MP3", "192 kbps")] * 4
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_audio_conversion_errors_for_missing_tools_and_invalid_input(
+    tmp_path, monkeypatch,
+):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import time
+
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.services.audio_convert import AudioConversionError
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.settings.download_dir = str(tmp_path / "downloads")
+        video = tmp_path / "broken.mp4"
+        video.write_bytes(b"not-a-real-video")
+        item = MediaItem.from_path(video)
+        yt = MediaItem.from_uri(
+            "https://www.youtube.com/watch?v=vid12345678", "YT Clip",
+            kind=MediaKind.VIDEO,
+        )
+        app.update_idletasks()
+        app.update()
+
+        errors = []
+        monkeypatch.setattr(
+            dialogs, "show_error",
+            lambda _parent, title, message: errors.append((title, message)),
+        )
+        dialog_calls = []
+
+        def fake_show(dialog):
+            dialog_calls.append(dialog)
+            dialog.destroy()
+            return {"format": "mp3", "bitrate": 192}
+
+        monkeypatch.setattr(dialogs.AudioConvertDialog, "show", fake_show)
+
+        # ffmpeg missing: clear error before the format dialog or queue opens.
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.ffmpeg_executable", lambda: None,
+        )
+        app._convert_items_to_audio((item,))
+        assert errors[-1][0] == "Convert to Audio"
+        assert "ffmpeg was not found" in errors[-1][1]
+        assert dialog_calls == [] and not app._audio_jobs and not app._audio_queue
+
+        # yt-dlp missing: YouTube conversion is refused with install guidance.
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.ffmpeg_executable", lambda: "/usr/bin/ffmpeg",
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.ytdlp_command", lambda: None,
+        )
+        app._convert_items_to_audio((yt,))
+        assert errors[-1][0] == "Convert to Audio"
+        assert "yt-dlp was not found" in errors[-1][1]
+        assert dialog_calls == [] and not app._audio_jobs
+
+        # Non-video items are ignored without error or dialog.
+        non_video = MediaItem.from_uri(
+            "/music/song.mp3", "Song", kind=MediaKind.AUDIO,
+        )
+        count = len(errors)
+        app._convert_items_to_audio((non_video,))
+        assert len(errors) == count and dialog_calls == []
+
+        # Invalid/corrupt input: the service error is shown in a dialog and
+        # the failed job is cleared so later conversions can continue.
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.ytdlp_command", lambda: ["yt-dlp"],
+        )
+
+        def fail_convert(*_args, **_kwargs):
+            raise AudioConversionError(
+                "ffmpeg could not convert that video: "
+                "Invalid data found when processing input"
+            )
+
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.convert_to_audio", fail_convert,
+        )
+        app._convert_items_to_audio((item,))
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            app.tasks._poll()
+            app.update_idletasks()
+            app.update()
+            if len(errors) == count + 1:
+                break
+            time.sleep(0.01)
+        assert len(errors) == count + 1
+        assert errors[-1] == (
+            "Convert to Audio",
+            "ffmpeg could not convert that video: "
+            "Invalid data found when processing input",
+        )
+        assert not app._audio_jobs and not app._audio_queue
+        assert "Conversion failed: broken" in app.header_subtitle.full_text
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_youtube_select_all_toggles_deselects_and_updates_tooltip(
+    tmp_path, monkeypatch,
+):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        app.update()
+        youtube = app._ensure_panel("YouTube")
+        app._select_section("YouTube")
+        app.update_idletasks()
+        app.update()
+        items = tuple(
+            MediaItem.from_uri(
+                f"https://www.youtube.com/watch?v=vid0000000{n}", f"Result {n}",
+                kind=MediaKind.VIDEO,
+            )
+            for n in (1, 2, 3)
+        )
+        youtube._set_results(items)
+        app.update_idletasks()
+        app.update()
+        assert youtube.list_view.selected_items() == ()
+        assert youtube._select_all_tooltip._text == "Select all results"
+
+        youtube.btn_select_all.invoke()
+        assert youtube.list_view.selected_items() == items
+        assert youtube.status_label.cget("text") == "Selected all 3 results."
+        assert youtube._select_all_tooltip._text == "Deselect all results"
+
+        # Clicking again with all results selected clears the selection.
+        youtube.btn_select_all.invoke()
+        assert youtube.list_view.selected_items() == ()
+        assert youtube.status_label.cget("text") == "Deselected all 3 results."
+        assert youtube._select_all_tooltip._text == "Select all results"
+
+        # A partial selection still selects everything on the first click.
+        youtube.list_view.set_selected_indices([1])
+        assert youtube._select_all_tooltip._text == "Select all results"
+        youtube.btn_select_all.invoke()
+        assert youtube.list_view.selected_items() == items
+        assert youtube.status_label.cget("text") == "Selected all 3 results."
+        assert youtube._select_all_tooltip._text == "Deselect all results"
+
+        # Ctrl+A selects all and refreshes the tooltip; the next click clears.
+        youtube.list_view._select_all()
+        assert youtube._select_all_tooltip._text == "Deselect all results"
+        youtube.btn_select_all.invoke()
+        assert youtube.list_view.selected_items() == ()
+        assert youtube.status_label.cget("text") == "Deselected all 3 results."
+        assert youtube._select_all_tooltip._text == "Select all results"
+
+        # Empty and single-result lists use correct grammar and reset cleanly.
+        youtube._set_results(())
+        assert youtube._select_all_tooltip._text == "Select all results"
+        youtube.btn_select_all.invoke()
+        assert youtube.list_view.selected_items() == ()
+        assert youtube.status_label.cget("text") == "Deselected all 3 results."
+
+        youtube._set_results((items[0],))
+        youtube.btn_select_all.invoke()
+        assert youtube.list_view.selected_items() == (items[0],)
+        assert youtube.status_label.cget("text") == "Selected all 1 result."
+        assert youtube._select_all_tooltip._text == "Deselect all results"
+        youtube.btn_select_all.invoke()
+        assert youtube.list_view.selected_items() == ()
+        assert youtube.status_label.cget("text") == "Deselected all 1 result."
+        assert youtube._select_all_tooltip._text == "Select all results"
     finally:
         app._on_close()
         gc.unfreeze()

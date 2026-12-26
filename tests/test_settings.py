@@ -1,6 +1,12 @@
 import json
 
 from aurorax.storage.settings import (
+    MINI_HEIGHT_DEFAULT,
+    MINI_MAX_HEIGHT,
+    MINI_MAX_WIDTH,
+    MINI_MIN_HEIGHT,
+    MINI_MIN_WIDTH,
+    MINI_WIDTH_DEFAULT,
     YT_LIMIT_DEFAULT,
     YT_LIMIT_MAX,
     YT_LIMIT_MIN,
@@ -8,6 +14,7 @@ from aurorax.storage.settings import (
     YT_QUALITY_DEFAULT,
     Settings,
     SettingsStore,
+    clamp_mini_size,
 )
 
 
@@ -24,6 +31,8 @@ def test_defaults():
     assert settings.hardware_decoding is True
     assert settings.playlist_import_mode == "append"
     assert settings.theme_mode == "dark"
+    assert settings.mini_width == MINI_WIDTH_DEFAULT == 340
+    assert settings.mini_height == MINI_HEIGHT_DEFAULT == 230
     assert YT_QUALITIES == ("360p", "480p", "720p", "1080p", "best")
     assert (YT_LIMIT_MIN, YT_LIMIT_MAX) == (1, 100)
 
@@ -105,6 +114,41 @@ def test_numeric_ranges_are_clamped():
     assert low.seek_step_long == 600
     assert low.overlay_timeout_ms == 15_000
     assert low.overlay_opacity == 40
+
+
+def test_mini_player_size_validation_and_clamp():
+    assert (MINI_MIN_WIDTH, MINI_MIN_HEIGHT) == (280, 190)
+    assert (MINI_MAX_WIDTH, MINI_MAX_HEIGHT) == (1600, 1200)
+
+    explicit = Settings.from_dict({"mini_width": 512, "mini_height": 384})
+    assert (explicit.mini_width, explicit.mini_height) == (512, 384)
+    low = Settings.from_dict({"mini_width": 10, "mini_height": -5})
+    assert (low.mini_width, low.mini_height) == (MINI_MIN_WIDTH, MINI_MIN_HEIGHT)
+    high = Settings.from_dict({"mini_width": 9999, "mini_height": 9999})
+    assert (high.mini_width, high.mini_height) == (MINI_MAX_WIDTH, MINI_MAX_HEIGHT)
+    bad = Settings.from_dict({"mini_width": "wide", "mini_height": True})
+    assert (bad.mini_width, bad.mini_height) == (
+        MINI_WIDTH_DEFAULT, MINI_HEIGHT_DEFAULT,
+    )
+
+    assert clamp_mini_size(512, 384) == (512, 384)
+    assert clamp_mini_size(10, 10) == (MINI_MIN_WIDTH, MINI_MIN_HEIGHT)
+    assert clamp_mini_size(9999, 9999) == (MINI_MAX_WIDTH, MINI_MAX_HEIGHT)
+    assert clamp_mini_size("bad", "bad") == (
+        MINI_WIDTH_DEFAULT, MINI_HEIGHT_DEFAULT,
+    )
+    # Screen-aware bounds keep the mini player inside smaller displays.
+    assert clamp_mini_size(1280, 900, screen_w=1024, screen_h=768) == (1024, 768)
+    assert clamp_mini_size(1280, 900, screen_w=1920, screen_h=1080) == (1280, 900)
+    assert clamp_mini_size(1280, 900, screen_w=2560, screen_h=1440) == (
+        1280, 900,
+    )
+    assert clamp_mini_size(9999, 9999, screen_w=2560, screen_h=1440) == (
+        MINI_MAX_WIDTH, MINI_MAX_HEIGHT,
+    )
+    assert clamp_mini_size(9999, 9999, screen_w=200, screen_h=100) == (
+        MINI_MIN_WIDTH, MINI_MIN_HEIGHT,
+    )
 
 
 def test_youtube_limit_validation():

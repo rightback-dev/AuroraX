@@ -28,6 +28,8 @@ _LIMITS = {
     "window_height": (400, 10_000),
     "overlay_timeout_ms": (800, 15_000),
     "overlay_opacity": (40, 100),
+    "mini_width": (280, 1600),
+    "mini_height": (190, 1200),
 }
 YT_LIMIT_MIN = 1
 YT_LIMIT_MAX = 100
@@ -39,6 +41,31 @@ _RADIO_SORTS = ("clickcount", "votes", "bitrate", "name")
 _DOWNLOAD_QUALITY_MODES = ("ask", "youtube")
 PLAYLIST_IMPORT_MODES = ("append", "replace")
 THEME_MODES = ("dark", "light", "system")
+MINI_WIDTH_DEFAULT = 340
+MINI_HEIGHT_DEFAULT = 230
+MINI_MIN_WIDTH = 280
+MINI_MIN_HEIGHT = 190
+MINI_MAX_WIDTH = 1600
+MINI_MAX_HEIGHT = 1200
+
+
+def clamp_mini_size(width, height, *, screen_w: int | None = None,
+                    screen_h: int | None = None) -> tuple[int, int]:
+    """Clamp a mini-player size to sensible, screen-aware bounds."""
+    try:
+        w = int(width)
+    except (TypeError, ValueError):
+        w = MINI_WIDTH_DEFAULT
+    try:
+        h = int(height)
+    except (TypeError, ValueError):
+        h = MINI_HEIGHT_DEFAULT
+    max_w = MINI_MAX_WIDTH if screen_w is None else max(MINI_MIN_WIDTH, min(MINI_MAX_WIDTH, int(screen_w)))
+    max_h = MINI_MAX_HEIGHT if screen_h is None else max(MINI_MIN_HEIGHT, min(MINI_MAX_HEIGHT, int(screen_h)))
+    return (
+        max(MINI_MIN_WIDTH, min(max_w, w)),
+        max(MINI_MIN_HEIGHT, min(max_h, h)),
+    )
 
 
 @dataclass
@@ -78,6 +105,8 @@ class Settings:
     overlay_opacity: int = 90  # fullscreen controls opacity percentage
     window_width: int = 1000
     window_height: int = 600
+    mini_width: int = MINI_WIDTH_DEFAULT
+    mini_height: int = MINI_HEIGHT_DEFAULT
     theme_mode: str = "dark"  # dark, light or follow the system appearance
 
     @property
