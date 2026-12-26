@@ -22,7 +22,12 @@ class EngineEventType(Enum):
 class EngineEvent:
     type: EngineEventType
     message: str = ""
-    has_video: bool = True  # only meaningful for LOADED
+    has_video: bool = True  # only meaningful for LOADED; selected real video
+    # True when the media contains a real video track even if the engine is
+    # currently hiding it (e.g. user-selected audio-only mode sets vid=no, so
+    # the track exists but is not selected). ``None`` means unknown/legacy and
+    # callers fall back to ``has_video``.
+    video_available: bool | None = None
 
 
 class MediaEngine(Protocol):

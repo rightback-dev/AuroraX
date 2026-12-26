@@ -754,3 +754,193 @@ def test_resume_position_saved_and_restored_for_vod_only(tmp_path):
         assert ("seek_absolute", 295.0) not in engine.calls
     finally:
         history.close()
+
+
+def test_audio_only_override_stays_sticky_across_queue_and_resets_on_stop(make_controller):
+    controller, engine, _prefetch = make_controller()
+    first, second = youtube_items(2)
+    controller.play_items([first, second])
+    assert controller.status is PlaybackStatus.PLAYING
+    assert controller.audio_only is False
+    assert controller.audio_only_override is False
+    assert controller.can_toggle_audio_only is True
+    assert engine.video_enabled is True
+
+    controller.toggle_audio_only()
+    assert controller.audio_only is True
+    assert controller.audio_only_override is True
+    assert engine.video_enabled is False
+
+    # With vid=no mpv still reports the video track available, but it is not
+    # selected: that LOADED event must not clear the user's audio-only choice.
+    engine.queue(EngineEventType.LOADED, has_video=False, video_available=True)
+    controller.pump()
+    assert controller.audio_only is True
+    assert controller.audio_only_override is True
+    assert controller.can_toggle_audio_only is True
+    assert engine.video_enabled is False
+
+    # The next queue entry keeps audio-only during its load and LOADED event.
+    engine.queue(EngineEventType.ENDED)
+    controller.pump()
+    assert controller.current is second
+    assert controller.audio_only is True
+    assert controller.audio_only_override is True
+    assert engine.video_enabled is False
+    engine.queue(EngineEventType.LOADED, has_video=False, video_available=True)
+    controller.pump()
+    assert controller.audio_only is True
+    assert controller.audio_only_override is True
+
+    # Toggling back restores the video picture for the current item.
+    controller.toggle_audio_only()
+    assert controller.audio_only is False
+    assert controller.audio_only_override is False
+    assert controller.can_toggle_audio_only is True
+    assert engine.video_enabled is True
+
+    # Choosing audio-only again and stopping resets the session choice; a
+    # later Play starts with video restored (nothing is persisted).
+    controller.toggle_audio_only()
+    assert controller.audio_only_override is True
+    controller.stop()
+    assert controller.status is PlaybackStatus.STOPPED
+    assert controller.audio_only is False
+    assert controller.audio_only_override is False
+    assert controller.can_toggle_audio_only is False
+    controller.play_current()
+    assert controller.status is PlaybackStatus.PLAYING
+    assert controller.audio_only is False
+    assert controller.audio_only_override is False
+    assert engine.video_enabled is True
+    assert not hasattr(Settings(), "audio_only")
+    assert not hasattr(Settings(), "audio_only_override")
+
+
+def test_audio_only_intrinsic_audio_and_radio_are_not_user_overrides(make_controller):
+    controller, engine, _prefetch = make_controller()
+    audio = tracks(1)[0]
+    video = youtube_items(1)[0]
+    radio = MediaItem.from_uri(
+        "https://radio.example/live.m3u8", "Radio One", kind=MediaKind.UNKNOWN,
+    )
+    controller.play_items([audio, video, radio])
+
+    # Local audio starts audio-only without an override and cannot toggle video.
+    assert controller.audio_only is True
+    assert controller.audio_only_override is False
+    assert controller.can_toggle_audio_only is False
+    assert engine.video_enabled is False
+    engine.queue(EngineEventType.LOADED, has_video=False, video_available=False)
+    controller.pump()
+    assert controller.audio_only is True
+    assert controller.audio_only_override is False
+    assert controller.can_toggle_audio_only is False
+    controller.toggle_audio_only()
+    controller.set_audio_only(True)
+    assert controller.audio_only is True
+    assert controller.audio_only_override is False
+    assert engine.video_enabled is False
+
+    # Moving to a video restores video automatically.
+    engine.queue(EngineEventType.ENDED)
+    controller.pump()
+    assert controller.current is video
+    assert controller.audio_only is False
+    assert engine.video_enabled is True
+    assert controller.can_toggle_audio_only is True
+
+    # An unknown URL like .m3u8 starts provisionally video-capable; once mpv
+    # reports no video tracks it becomes intrinsic audio-only, not an override.
+    engine.queue(EngineEventType.ENDED)
+    controller.pump()
+    assert controller.current is radio
+    assert controller.audio_only is False
+    assert controller.can_toggle_audio_only is True
+    assert engine.video_enabled is True
+    engine.queue(EngineEventType.LOADED, has_video=False, video_available=False)
+    controller.pump()
+    assert controller.audio_only is True
+    assert controller.audio_only_override is False
+    assert controller.can_toggle_audio_only is False
+    assert engine.video_enabled is False
+
+
+def test_audio_only_override_across_mixed_items_and_quality_reload(make_controller):
+    settings = Settings(enable_ytdl=True, youtube_quality="720p")
+    item = youtube_items(1)[0]
+    controller, engine, _prefetch = make_controller(settings)
+    audio = tracks(1)[0]
+    controller.play_items([item, audio])
+    controller.toggle_audio_only()
+    assert controller.audio_only_override is True
+    assert engine.video_enabled is False
+
+    # Changing YouTube quality reloads the current video but keeps vid hidden.
+    engine.position = 20.0
+    controller.set_ytdl_quality("480p")
+    assert controller.audio_only_override is True
+    assert controller.audio_only is True
+    assert engine.video_enabled is False
+    assert len(engine.loads) == 2
+
+    # Advancing to an intrinsic audio item keeps the override sticky until
+    # the user clears it; clearing it leaves intrinsic audio-only in place.
+    engine.queue(EngineEventType.ENDED)
+    controller.pump()
+    assert controller.current is audio
+    assert controller.audio_only_override is True
+    assert controller.audio_only is True
+    assert controller.can_toggle_audio_only is True
+    controller.toggle_audio_only()
+    assert controller.audio_only_override is False
+    assert controller.audio_only is True  # audio file is still audio-only
+    assert controller.can_toggle_audio_only is False
+    assert engine.video_enabled is False
+
+
+def test_audio_only_override_survives_youtube_prefetched_and_direct_retries(
+    make_controller, monkeypatch
+):
+    settings = Settings(enable_ytdl=True)
+    item = youtube_items(1)[0]
+    stream = ResolvedStream(
+        video_url="https://media.example/video", expires_at=time.time() + 3600,
+    )
+
+    # Prefetched direct stream failing falls back to mpv's normal loader.
+    controller, engine, _prefetch = make_controller(settings, {item.uri: stream})
+    controller.play_items([item])
+    controller.toggle_audio_only()
+    assert len(engine.resolved_loads) == 1
+    engine.queue(EngineEventType.ERROR, "403 Forbidden")
+    controller.pump()
+    assert controller.status is PlaybackStatus.PLAYING
+    assert controller.audio_only_override is True
+    assert controller.audio_only is True
+    assert engine.video_enabled is False
+    assert engine.loads == [item]
+
+    # A fresh direct-resolution retry also reapplies the hidden-video choice.
+    fresh = ResolvedStream(
+        video_url="https://media.example/fresh", expires_at=time.time() + 3600,
+    )
+
+    def fake_resolve(uri, *, timeout=25.0, quality=None):
+        return fresh
+
+    monkeypatch.setattr(
+        "aurorax.services.controller.resolve_youtube_stream", fake_resolve,
+    )
+    controller2, engine2, _prefetch2 = make_controller(settings)
+    controller2.play_items([item])
+    controller2.toggle_audio_only()
+    engine2.queue(
+        EngineEventType.ERROR, "[youtube] Sign in to confirm you're not a bot",
+    )
+    controller2.pump()
+    assert _pump_until(controller2, lambda: bool(engine2.resolved_loads))
+    assert controller2.status is PlaybackStatus.PLAYING
+    assert controller2.audio_only_override is True
+    assert controller2.audio_only is True
+    assert engine2.video_enabled is False

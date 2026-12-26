@@ -243,6 +243,29 @@ def _search_icon(px: int = 256) -> Image.Image:
     return img
 
 
+def _headset_icon(px: int = 256) -> Image.Image:
+    """Headphones — switch playback to audio-only (hide the video picture)."""
+    img = _blank(px)
+    d = ImageDraw.Draw(img)
+    d.arc([48, 30, 208, 190], start=180, end=360, fill=_BLACK, width=22)
+    d.rounded_rectangle([34, 104, 86, 196], radius=24, fill=_BLACK)
+    d.rounded_rectangle([170, 104, 222, 196], radius=24, fill=_BLACK)
+    clear = (0, 0, 0, 0)
+    d.rounded_rectangle([52, 126, 70, 174], radius=9, fill=clear)
+    d.rounded_rectangle([186, 126, 204, 174], radius=9, fill=clear)
+    return img
+
+
+def _video_icon(px: int = 256) -> Image.Image:
+    """Video camera with a play mark — return from audio-only to video."""
+    img = _blank(px)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([26, 64, 170, 192], radius=26, outline=_BLACK, width=18)
+    d.polygon([(176, 110), (232, 78), (232, 178), (176, 146)], fill=_BLACK)
+    d.polygon([(76, 98), (76, 158), (130, 128)], fill=_BLACK)
+    return img
+
+
 def _music_icon(px: int = 256) -> Image.Image:
     img = _blank(px)
     d = ImageDraw.Draw(img)
@@ -355,6 +378,8 @@ _GLYPHS = {
     "refresh": _refresh_icon,
     "search": _search_icon,
     "music": _music_icon,
+    "headset": _headset_icon,
+    "video": _video_icon,
     "download": _download_icon,
     "bookmark": _bookmark_icon,
 }
@@ -462,7 +487,7 @@ def load_icons(size: tuple[int, int] = (24, 24)) -> dict[str, ctk.CTkImage]:
     icons["link"] = _make(_copy_icon(), size)
     for name in ("playlist", "tv", "youtube", "recent", "radio", "star", "add", "up", "down",
                  "back", "import", "save", "remove", "trash", "refresh", "search", "music",
-                 "download", "bookmark", "select_all"):
+                 "headset", "video", "download", "bookmark", "select_all"):
         icons[name] = _make(_glyph(name), size)
     return icons
 

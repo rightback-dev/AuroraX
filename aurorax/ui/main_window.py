@@ -174,6 +174,7 @@ class App(ctk.CTk):
         self._mini_bar: ctk.CTkFrame | None = None
         self._mini_btn_play: ctk.CTkButton | None = None
         self._mini_btn_mute: ctk.CTkButton | None = None
+        self._mini_btn_audio_only: ctk.CTkButton | None = None
         self._saved_geometry: str | None = None
         self._state_key = None
         self._header_key = None
@@ -320,19 +321,23 @@ class App(ctk.CTk):
         )
         self.btn_favorite.pack(side="left", padx=(0, 8))
         Tooltip(self.btn_favorite, "Toggle favourite")
-        help_button = ctk.CTkButton(
-            actions, text="?", width=34, height=34, corner_radius=9, font=theme.font(12, "bold"),
-            fg_color="transparent", hover_color=theme.SURFACE_3, text_color=theme.TEXT_MUTED,
+        self.btn_help = ctk.CTkButton(
+            actions, text="?", width=34, height=34, corner_radius=9,
+            border_width=1, border_color=theme.BORDER, font=theme.font(12, "bold"),
+            fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT,
             command=lambda: dialogs.ShortcutsDialog(self, _SHORTCUTS).show(),
         )
-        help_button.pack(side="left", padx=(0, 2))
-        Tooltip(help_button, "Keyboard shortcuts")
-        settings_button = ctk.CTkButton(
-            actions, text="", image=icons["settings"], width=34, height=34, corner_radius=9,
-            fg_color="transparent", hover_color=theme.SURFACE_3, command=self._open_settings,
+        self.btn_help.pack(side="left", padx=(0, 6))
+        Tooltip(self.btn_help, "Keyboard shortcuts")
+        self.btn_settings = ctk.CTkButton(
+            actions, text="", image=icons["settings"], width=34, height=34,
+            corner_radius=9, border_width=1, border_color=theme.BORDER,
+            fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT, command=self._open_settings,
         )
-        settings_button.pack(side="left")
-        Tooltip(settings_button, "Settings")
+        self.btn_settings.pack(side="left")
+        Tooltip(self.btn_settings, "Settings")
         self.header = header
 
     def _build_content(self, icons: dict, headless: bool) -> None:
@@ -605,7 +610,6 @@ class App(ctk.CTk):
             ("prev", self.controller.previous_track),
             ("play_dark", self.controller.toggle_pause),
             ("next", self.controller.next_track),
-            ("expand", self._exit_mini_mode),
         ):
             button = tool_button(
                 inner, icons, label="", icon=icon, command=command,
@@ -613,7 +617,6 @@ class App(ctk.CTk):
                 tooltip_text={
                     "volume_on": "Mute / unmute",
                     "prev": "Previous", "next": "Next",
-                    "expand": "Restore the full window",
                 }.get(icon, "Play / pause"),
             )
             if icon == "play_dark":
@@ -621,12 +624,31 @@ class App(ctk.CTk):
             elif icon == "volume_on":
                 self._mini_btn_mute = button
             button.pack(side="left", padx=(3, 3), pady=3)
+        self._mini_btn_audio_only = tool_button(
+            inner, icons, label="", icon="headset",
+            command=self.controller.toggle_audio_only, width=32, height=30,
+        )
+        self._mini_audio_tooltip = Tooltip(self._mini_btn_audio_only, "Audio only")
+        self._mini_btn_audio_only.pack(side="left", padx=(3, 3), pady=3)
+        tool_button(
+            inner, icons, label="", icon="expand", command=self._exit_mini_mode,
+            width=32, height=30, tooltip_text="Restore the full window",
+        ).pack(side="left", padx=(3, 3), pady=3)
         self.controller.subscribe(self._sync_mini_bar)
 
     def _sync_mini_bar(self) -> None:
         if self._mini_btn_play is None or self._closing:
             return
         playing = self.controller.status is PlaybackStatus.PLAYING
+        override = self.controller.audio_only_override
+        can_toggle = self.controller.can_toggle_audio_only
+        if override:
+            hint = "Back to video + audio" if can_toggle else "Back to video for the next item"
+        elif can_toggle:
+            hint = "Audio only (hide video)"
+        else:
+            hint = "Audio only (no video available)"
+        self._mini_audio_tooltip.update(hint)
         try:
             self._mini_btn_play.configure(
                 image=self._icons["pause_dark" if playing else "play_dark"]
@@ -634,6 +656,13 @@ class App(ctk.CTk):
             if self._mini_btn_mute is not None:
                 self._mini_btn_mute.configure(
                     image=self._icons["volume_off" if self.controller.muted else "volume_on"]
+                )
+            if self._mini_btn_audio_only is not None:
+                self._mini_btn_audio_only.configure(
+                    image=self._icons["video" if override else "headset"],
+                    state="normal" if can_toggle else "disabled",
+                    fg_color=theme.ACCENT_SOFT if override else theme.SURFACE_3,
+                    hover_color=theme.ACCENT_SOFT_HOVER if override else theme.BORDER,
                 )
         except tk.TclError:
             pass
@@ -691,6 +720,7 @@ class App(ctk.CTk):
             pass
         self._mini_bar.grid()
         self._sync_mini_bar()
+        self._refresh_video()
 
     def _exit_mini_mode(self) -> None:
         if not self._mini_mode:
@@ -719,6 +749,7 @@ class App(ctk.CTk):
         if self._mini_saved_geometry:
             self.geometry(self._mini_saved_geometry)
             self._mini_saved_geometry = None
+        self._refresh_video()
         self.after_idle(lambda: self._sync_nav_width(self.winfo_width()))
 
     # ------------------------------------------------------------------ state
@@ -795,12 +826,18 @@ class App(ctk.CTk):
             border_color=theme.STAR if favourite else theme.BORDER,
         )
 
+    def _audio_art_size(self) -> int:
+        """Display size for placeholder/GIF artwork; smaller in mini mode."""
+        return 90 if self._mini_mode else 120
+
     def _refresh_video(self) -> None:
         current = self.controller.current
         audio_active = (
             self.controller.audio_only and self.controller.status is not PlaybackStatus.STOPPED
         )
         has_cover = bool(current is not None and (current.logo or "").strip())
+        art_size = self._audio_art_size()
+        self.video_view.set_art_max_size(art_size)
         # The animated visual is the fallback when audio has no cover art;
         # a real station/channel logo still wins.
         show_art = bool(
@@ -813,7 +850,7 @@ class App(ctk.CTk):
             elif has_cover:
                 logo_image = self.logos.photo(current, 180, lambda _p: self._refresh_video())
             else:
-                logo_image = self.logos.photo_default(180)
+                logo_image = self.logos.photo_default(art_size)
         else:
             logo_image = None
         if logo_image is not None:

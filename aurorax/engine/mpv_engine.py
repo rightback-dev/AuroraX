@@ -376,7 +376,11 @@ class MpvEngine:
             name = event.as_dict().get("event", b"")
             name = name.decode() if isinstance(name, bytes) else str(name)
             if name == "file-loaded":
-                self._events.put(EngineEvent(EngineEventType.LOADED, has_video=self._has_real_video()))
+                self._events.put(EngineEvent(
+                    EngineEventType.LOADED,
+                    has_video=self._has_real_video(),
+                    video_available=self._has_video_track(),
+                ))
             elif name == "end-file":
                 self._handle_end_file(event)
         except Exception:  # noqa: BLE001 - never let a callback kill mpv's event thread
@@ -407,6 +411,22 @@ class MpvEngine:
             return True
         return any(
             t.get("type") == "video" and not t.get("albumart") and t.get("selected", True)
+            for t in tracks
+        )
+
+    def _has_video_track(self) -> bool:
+        """True if the loaded media contains any real video track.
+
+        Unlike ``_has_real_video`` this stays true while ``vid=no`` hides the
+        picture, so an audio-only toggle can know video is available to return
+        to (and a genuinely audio-only stream still reports False).
+        """
+        try:
+            tracks = self._mpv.track_list or []
+        except Exception:  # noqa: BLE001
+            return False
+        return any(
+            t.get("type") == "video" and not t.get("albumart")
             for t in tracks
         )
 

@@ -83,6 +83,8 @@ class PlayerController:
         self._listeners: list[Callable[[], None]] = []
         self._status = PlaybackStatus.STOPPED
         self._audio_only = False
+        self._audio_only_override = False  # user picked audio-only; sticky while playing
+        self._current_has_video = False  # current media known/provisionally has video
         self._stream_title = ""
         self._error: str | None = None
         self._error_streak = 0
@@ -125,6 +127,23 @@ class PlayerController:
     @property
     def audio_only(self) -> bool:
         return self._audio_only
+
+    @property
+    def audio_only_override(self) -> bool:
+        """True when the user explicitly chose audio-only mode."""
+        return self._audio_only_override
+
+    @property
+    def can_toggle_audio_only(self) -> bool:
+        """Whether the audio-only / return-to-video button can act now."""
+        if self._status is PlaybackStatus.STOPPED or self.queue.current is None:
+            return False
+        # The user can always leave a sticky override (even on an audio or
+        # video-less item) so the next queue entry returns to video.
+        if self._audio_only_override:
+            return True
+        current = self.queue.current
+        return bool(self._current_has_video and current.kind is not MediaKind.AUDIO)
 
     @property
     def last_error(self) -> str | None:
@@ -244,6 +263,38 @@ class PlayerController:
         self._retry_inflight_uri = None
         self._reset_now_playing()
         self._set_status(PlaybackStatus.STOPPED)
+
+    def toggle_audio_only(self) -> None:
+        """Hide/restore the video picture while keeping audio playing."""
+        if self._audio_only_override:
+            self.set_audio_only(False)
+        elif self.can_toggle_audio_only:
+            self.set_audio_only(True)
+
+    def set_audio_only(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled:
+            if not self.can_toggle_audio_only:
+                return
+            self._audio_only_override = True
+            self._audio_only = True
+            self._engine.set_video_enabled(False)
+            self._notify()
+            return
+        if not self._audio_only_override:
+            # Audio-only media/streams are already audio-only intrinsically.
+            return
+        self._audio_only_override = False
+        current = self.queue.current
+        intrinsic = (
+            current is None
+            or current.kind is MediaKind.AUDIO
+            or not self._current_has_video
+        )
+        self._audio_only = bool(intrinsic or self._status is PlaybackStatus.STOPPED)
+        if self._status is not PlaybackStatus.STOPPED:
+            self._engine.set_video_enabled(not self._audio_only)
+        self._notify()
 
     def next_track(self) -> None:
         item = self.queue.next(auto=False)
@@ -390,7 +441,24 @@ class PlayerController:
             if event.type is EngineEventType.LOADED:
                 self._error_streak = 0
                 self._using_prefetched = False
-                if event.has_video:
+                available = (
+                    event.has_video
+                    if event.video_available is None
+                    else event.video_available
+                )
+                selected = event.has_video
+                self._current_has_video = bool(available or selected)
+                if self._audio_only_override:
+                    # A user choice stays sticky across queue items; mpv's
+                    # vid=no makes LOADED report no selected video, so never
+                    # let that clear the explicit override.
+                    if available:
+                        self._current_has_video = True
+                    if not self._audio_only:
+                        self._audio_only = True
+                        self._engine.set_video_enabled(False)
+                        self._notify()
+                elif selected:
                     # A previous radio stream must not keep hiding video forever.
                     if self._audio_only:
                         self._audio_only = False
@@ -399,6 +467,9 @@ class PlayerController:
                     self._audio_only = True  # e.g. an internet-radio URL
                     self._engine.set_video_enabled(False)
                     self._notify()
+                elif not available and self.queue.current is not None:
+                    # Intrinsic audio items stay audio-only; nothing to toggle.
+                    self._current_has_video = False
                 if self._pending_resume is not None:
                     resume_at = self._pending_resume
                     self._pending_resume = None
@@ -600,7 +671,8 @@ class PlayerController:
             elif self._settings.resume_playback and self._history is not None:
                 saved = self._history.position_for(item.uri)
                 self._pending_resume = saved if saved > 3.0 else None
-        self._audio_only = item.kind is MediaKind.AUDIO
+        self._current_has_video = item.kind is not MediaKind.AUDIO
+        self._audio_only = self._audio_only_override or item.kind is MediaKind.AUDIO
         resolved = self._prefetch.get(item.uri) if self._can_prefetch(item) else None
         if resolved is not None:
             self._using_prefetched = True
@@ -608,6 +680,9 @@ class PlayerController:
         else:
             self._using_prefetched = False
             self._engine.load(item)
+        # load()/load_resolved() pick a default per item kind; re-apply the
+        # effective mode so a sticky audio-only choice survives queue loads.
+        self._engine.set_video_enabled(not self._audio_only)
         self._record_history(item)
         self._set_status(PlaybackStatus.PLAYING)
 
@@ -642,8 +717,10 @@ class PlayerController:
             self._error = None
             self._stream_title = ""
             self._reset_now_playing()
-            self._audio_only = item.kind is MediaKind.AUDIO
+            self._current_has_video = item.kind is not MediaKind.AUDIO
+            self._audio_only = self._audio_only_override or item.kind is MediaKind.AUDIO
             self._engine.load(item)
+            self._engine.set_video_enabled(not self._audio_only)
             self._set_status(PlaybackStatus.PLAYING)
             return
         if (
@@ -729,9 +806,11 @@ class PlayerController:
             log.info("retrying %s with a freshly resolved YouTube stream", item.title)
             self._stream_title = ""
             self._reset_now_playing()
-            self._audio_only = item.kind is MediaKind.AUDIO
+            self._current_has_video = item.kind is not MediaKind.AUDIO
+            self._audio_only = self._audio_only_override or item.kind is MediaKind.AUDIO
             self._using_prefetched = False
             self._engine.load_resolved(item, stream)
+            self._engine.set_video_enabled(not self._audio_only)
             self._set_status(PlaybackStatus.PLAYING)
 
     def _record_history(self, item: MediaItem) -> None:
@@ -744,6 +823,12 @@ class PlayerController:
 
     def _set_status(self, status: PlaybackStatus) -> None:
         self._status = status
+        if status is PlaybackStatus.STOPPED:
+            # Audio-only is a playback-session choice: Stop (or the queue
+            # finishing / stopping on error) resets it, and it is never saved.
+            self._audio_only_override = False
+            self._audio_only = False
+            self._current_has_video = False
         self._notify()
 
     def _notify(self) -> None:

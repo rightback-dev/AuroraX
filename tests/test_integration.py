@@ -14,6 +14,43 @@ import pytest
 from aurorax.services.ytdlp import ytdl_format_for_quality
 
 
+def test_mpv_engine_reports_available_video_track_when_hidden():
+    from types import SimpleNamespace
+
+    from aurorax.engine.mpv_engine import MpvEngine
+
+    engine = object.__new__(MpvEngine)
+    # Audio-only YouTube Music style HTTP stream: real video exists but mpv's
+    # vid=no leaves it unselected; embedded album art does not count.
+    engine._mpv = SimpleNamespace(track_list=[
+        {"type": "video", "selected": False, "albumart": False},
+        {"type": "audio", "selected": True, "albumart": False},
+    ])
+    assert engine._has_real_video() is False
+    assert engine._has_video_track() is True
+
+    engine._mpv = SimpleNamespace(track_list=[
+        {"type": "video", "selected": True, "albumart": False},
+        {"type": "audio", "selected": True, "albumart": False},
+    ])
+    assert engine._has_real_video() is True
+    assert engine._has_video_track() is True
+
+    engine._mpv = SimpleNamespace(track_list=[
+        {"type": "video", "selected": True, "albumart": True},
+        {"type": "audio", "selected": True, "albumart": False},
+    ])
+    assert engine._has_real_video() is False
+    assert engine._has_video_track() is False
+
+
+    engine._mpv = SimpleNamespace(track_list=[
+        {"type": "audio", "selected": True, "albumart": False},
+    ])
+    assert engine._has_real_video() is False
+    assert engine._has_video_track() is False
+
+
 def test_mpv_engine_headless_options():
     pytest.importorskip("mpv")
     from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
@@ -40,6 +77,10 @@ def test_mpv_engine_headless_options():
         assert mpv["ytdl-format"] == ytdl_format_for_quality("1080p")
         engine.set_hardware_decoding(False)
         assert mpv["hwdec"] in ("no", ["no"])
+        engine.set_video_enabled(False)
+        assert mpv["vid"] in ("no", False)
+        engine.set_video_enabled(True)
+        assert mpv["vid"] in ("auto", True)
     finally:
         engine.shutdown()
 
@@ -963,6 +1004,7 @@ def test_downloads_reorder_buttons_drag_reset_and_persistence(tmp_path, monkeypa
             downloads.sort_button,
         ):
             assert button.winfo_ismapped()
+            assert button.winfo_width() >= button.winfo_reqwidth()
             assert (
                 button.winfo_rootx() + button.winfo_width()
                 <= downloads.winfo_rootx() + downloads.winfo_width()
@@ -1005,6 +1047,8 @@ def test_downloads_reorder_buttons_drag_reset_and_persistence(tmp_path, monkeypa
         downloads._on_sort_change("name")
         assert [item.title for item in lv.items] == ["A", "B", "C", "D", "E"]
         assert downloads.sort_button.cget("text") == "Sort: Name A–Z ▾"
+        app.update_idletasks()
+        assert downloads.sort_button.winfo_width() >= downloads.sort_button.winfo_reqwidth()
         assert app.settings.download_sort == "name"
         from aurorax.storage.settings import SettingsStore
 
@@ -2262,8 +2306,9 @@ def test_mini_mode_and_queue_dialog_close_button(tmp_path, monkeypatch):
             for child in app._mini_bar.winfo_children()[0].winfo_children()
             if hasattr(child, "_text")
         ]
-        assert len(mini_buttons) == 5
+        assert len(mini_buttons) == 6
         assert mini_buttons[0] is app._mini_btn_mute  # left of Previous
+        assert mini_buttons[4] is app._mini_btn_audio_only
         muted_before = app.controller.muted
         mini_buttons[0].invoke()
         assert app.controller.muted is not muted_before
@@ -3372,6 +3417,217 @@ def test_temp_aurorax_home_does_not_clean_real_downloads(tmp_path, monkeypatch):
         )
         assert active_partial.read_bytes() == b"active live download"
         assert not orphan.exists()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
+    from aurorax.ui import theme
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        app.update()
+
+        # Header '?' and Settings buttons share the rendered action-button
+        # configuration (surface fill, border, radius, height, text colour)
+        # with Mini and Queue, and none are clipped narrower than requested.
+        for button in (app.btn_mini, app.btn_queue, app.btn_help, app.btn_settings):
+            assert int(button.cget("height")) == 34
+            assert int(button.cget("corner_radius")) == 9
+            assert int(button.cget("border_width")) == 1
+            assert button.cget("border_color") == theme.BORDER
+            assert button.cget("fg_color") == theme.SURFACE_2
+            assert button.cget("hover_color") == theme.SURFACE_3
+            assert button.cget("text_color") == theme.TEXT
+            assert button.winfo_width() >= button.winfo_reqwidth()
+        assert app.btn_help.cget("text") == "?"
+
+        video = MediaItem.from_uri(
+            "https://youtu.be/audioonly01", "Video One", kind=MediaKind.VIDEO,
+        )
+        app.controller.queue.load([video])
+        app.controller._status = PlaybackStatus.PLAYING
+        app.controller._current_has_video = True
+        app.controller._audio_only = False
+        app.controller._audio_only_override = False
+        app.controller._notify()
+        app.update_idletasks()
+        app.update()
+
+        bar = app.control_bar
+        audio_btn = bar.btn_audio_only
+        assert audio_btn.winfo_ismapped()
+        assert audio_btn.cget("state") == "normal"
+        assert audio_btn._image is app._icons["headset"]
+        assert audio_btn.cget("fg_color") == theme.SURFACE_2
+        assert bar._audio_only_tooltip._text == "Audio only (hide video)"
+
+        # Clicking the transport button hides video, highlights active state,
+        # switches to the video-return icon and shows animated artwork.
+        audio_btn.invoke()
+        assert app.controller.audio_only is True
+        assert app.controller.audio_only_override is True
+        assert audio_btn._image is app._icons["video"]
+        assert audio_btn.cget("fg_color") == theme.ACCENT_SOFT
+        assert bar._audio_only_tooltip._text == "Back to video + audio"
+        view = app.video_view
+        assert view._art_visible is True
+        assert view._art_max_size == 120
+        assert max(
+            max(frame.width(), frame.height()) for frame in view._art._frames
+        ) == 120
+
+        # Mini mode docks the same toggle and caps the GIF smaller.
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert app._mini_mode is True
+        assert app._mini_btn_audio_only._image is app._icons["video"]
+        assert app._mini_btn_audio_only.cget("state") == "normal"
+        assert app._mini_btn_audio_only.cget("fg_color") == theme.ACCENT_SOFT
+        assert view._art_max_size == 90
+        assert max(
+            max(frame.width(), frame.height()) for frame in view._art._frames
+        ) == 90
+
+        app._mini_btn_audio_only.invoke()
+        assert app.controller.audio_only is False
+        assert app.controller.audio_only_override is False
+        assert app._mini_btn_audio_only._image is app._icons["headset"]
+        assert app._mini_btn_audio_only.cget("fg_color") == theme.SURFACE_3
+        assert view._art_visible is False
+        app._exit_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert view._art_max_size == 120
+
+        # The full-screen overlay reuses ControlBar and toggles audio-only
+        # without leaving full screen; artwork stays visible in full screen.
+        bar.btn_audio_only.invoke()
+        assert app.controller.audio_only_override is True
+        app._toggle_player_fullscreen()
+        app.update_idletasks()
+        app.update()
+        assert app._player_fullscreen is True
+        overlay = view._overlay
+        assert overlay is not None
+        assert overlay.btn_audio_only._image is app._icons["video"]
+        assert overlay.btn_audio_only.cget("state") == "normal"
+        assert overlay.btn_audio_only.cget("fg_color") == theme.ACCENT_SOFT
+        overlay.btn_audio_only.invoke()
+        assert app.controller.audio_only is False
+        assert app.controller.audio_only_override is False
+        assert overlay.btn_audio_only._image is app._icons["headset"]
+        assert app._player_fullscreen is True
+        overlay.btn_audio_only.invoke()
+        assert app.controller.audio_only_override is True
+        assert app._player_fullscreen is True
+        assert view._art_visible is True
+
+        # Stop clears the session override and disables both toggle buttons.
+        app.controller.stop()
+        app.update_idletasks()
+        app.update()
+        assert app.controller.audio_only is False
+        assert app.controller.audio_only_override is False
+        assert overlay.btn_audio_only.cget("state") == "disabled"
+        assert overlay.btn_audio_only._image is app._icons["headset"]
+        assert bar.btn_audio_only.cget("state") == "disabled"
+        assert app._player_fullscreen is True
+        app._exit_player_fullscreen()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        app.update()
+        app.settings.show_audio_art = True
+        song = MediaItem.from_uri(
+            "/music/Coverless Song.mp3", "Coverless Song", kind=MediaKind.AUDIO,
+        )
+        app.controller.queue.load([song])
+        app.controller._status = PlaybackStatus.PLAYING
+        app.controller._audio_only = True
+        app.controller._current_has_video = False
+        app.controller._notify()
+        app.update_idletasks()
+        app.update()
+
+        view = app.video_view
+        assert app._audio_art_size() == 120
+        assert view._art_visible is True
+        assert view._art_max_size == 120
+        assert max(
+            max(frame.width(), frame.height()) for frame in view._art._frames
+        ) == 120
+
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert app._audio_art_size() == 90
+        assert view._art_visible is True
+        assert view._art_max_size == 90
+        assert max(
+            max(frame.width(), frame.height()) for frame in view._art._frames
+        ) == 90
+
+        app._exit_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert view._art_max_size == 120
+
+        # With animated artwork off, the no-cover placeholder tile is smaller
+        # too and gets the same responsive mini-mode cap.
+        app.settings.show_audio_art = False
+        app._refresh_video()
+        app.update_idletasks()
+        app.update()
+        assert view._art_visible is False
+        assert view._logo_image is not None
+        assert view._logo_image.width() == 120
+        assert view._logo_image.height() == 120
+
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert view._logo_image is not None
+        assert view._logo_image.width() == 90
+        assert view._logo_image.height() == 90
     finally:
         app._on_close()
         gc.unfreeze()

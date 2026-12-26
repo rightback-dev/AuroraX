@@ -7,6 +7,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Audio-only playback toggle**: a headset button in the transport bar, the
+  full-screen overlay and the mini player hides video (`vid=no`) while audio
+  keeps playing; it switches to a video icon to restore the picture
+  (`vid=auto`) without reloading or changing position/history/downloads. The
+  user's choice stays sticky across the playback queue, quality reloads and
+  YouTube retries, resets on Stop/queue end/playback error, and is never
+  persisted. Intrinsically audio-only files/streams remain audio-only without
+  creating a user override.
 - **Reorder and sort Downloads**: drag rows or use **Move Up / Down**
   (`Alt+↑/↓`) to arrange downloaded files, including files in playlist
   subfolders. The custom order is saved per downloads folder in
@@ -149,6 +157,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
   lag and no separate popup; closing uses the window's own `×`.
 
 ### Changed
+- **Audio artwork sizes**: the animated music GIF and no-artwork placeholder
+  are smaller — 120 px in the normal window and 90 px in mini mode — scaling
+  the GIF frames and placeholder proportionally.
+- **Header `?` and Settings buttons** now share Mini/Queue's rounded bordered
+  surface-button styling instead of transparent ghost buttons.
+- **Compact transport spacing** folds volume/sleep controls earlier on narrow
+  windows so the new audio-only toggle leaves the seek bar usable.
 - **Playlist toolbar icons**: **Download all** now uses the tray-and-arrow
   download glyph, Playlist **Import** uses a distinct playlist-style glyph,
   and the **Downloads** navigation entry uses the download glyph. **Download
@@ -170,6 +185,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   captures show the rounded workspace and player cards.
 
 ### Fixed
+- **Downloads sort/reorder controls no longer clipped**: removed the separate
+  "Move" caption from the reorder bar so **Up**, **Down**, reset and the
+  **Sort** button keep their full requested widths inside the Downloads panel,
+  including longer labels such as `Sort: Name Z–A ▾` and narrow windows.
 - **YouTube Select all checkbox button no longer clipped**: the results
   toolbar's flexible spacer column also held the Select all button, so the row
   squeezed that button below its requested width while the neighbouring icon

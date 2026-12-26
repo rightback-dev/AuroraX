@@ -43,6 +43,11 @@ Screenshots use demo data.*
   340×230 always-on-top window centered on the screen with a compact transport
   bar, so you can keep watching while you work; exiting restores the previous
   window geometry
+- **Audio-only mode**: toggle the headset button in the transport bar, the
+  full-screen controls or the mini player to hide video while audio keeps
+  playing; the choice stays sticky across the queue until Stop, and audio
+  playback shows a compact 120 px animated artwork/placeholder (90 px in mini
+  mode)
 - **Up Next** queue view (**Queue** button in the header or `Q`): see upcoming
   items, jump to one, move or remove queue entries
 - **Watch Later** tab for saved stream/playlist links (right-click → *Save for

@@ -41,6 +41,18 @@ class GifAnimation:
     def available(self) -> bool:
         return self._path.is_file()
 
+    def set_max_size(self, max_size: int) -> None:
+        """Change the frame cap; decoded frames reload at the new scale."""
+        max_size = max(16, int(max_size))
+        if max_size == self._max_size:
+            return
+        self._max_size = max_size
+        if self._loaded:
+            was_running = self._after_id is not None
+            self.unload()
+            if was_running:
+                self.start()
+
     def ensure_loaded(self) -> None:
         if self._loaded:
             return
@@ -121,6 +133,7 @@ class VideoView(ctk.CTkFrame):
         self._clip_shape_supported = None
         self._art_label = tk.Label(self, bg="black", bd=0, highlightthickness=0)
         self._art = GifAnimation(resource_dir() / "gif" / "music.gif", self._art_label)
+        self._art_max_size = self._art._max_size
         self._art_visible = False
         self._logo_label = tk.Label(self, image="", bg="black", bd=0)
         self._logo_image = None
@@ -266,6 +279,23 @@ class VideoView(ctk.CTkFrame):
     def window_id(self) -> int:
         self.update_idletasks()
         return self.surface.winfo_id()
+
+    def set_art_max_size(self, max_size: int) -> None:
+        """Scale the animated audio artwork for the current player size."""
+        max_size = max(16, int(max_size))
+        if max_size == self._art_max_size:
+            return
+        self._art_max_size = max_size
+        self._art.set_max_size(max_size)
+        if self._art_visible:
+            self._art.ensure_loaded()
+            try:
+                self._art_label.place(
+                    in_=self.surface, relx=0.5, rely=0.5, anchor="center",
+                )
+                self._art_label.lift()
+            except tk.TclError:
+                pass
 
     def show_art(self, visible: bool) -> None:
         if visible == self._art_visible or not self._art.available:

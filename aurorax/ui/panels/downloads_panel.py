@@ -87,12 +87,10 @@ class DownloadsPanel(ctk.CTkFrame):
 
         reorder_bar = ctk.CTkFrame(self, fg_color="transparent")
         reorder_bar.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
-        move_label = ctk.CTkLabel(
-            reorder_bar, text="Move", anchor="w", font=theme.font(10, "bold"),
-            text_color=theme.TEXT_DIM,
-        )
-        move_label.pack(side="left", padx=(3, 6))
-        Tooltip(move_label, "Drag rows or use Move Up/Down (Alt+↑/↓) for a custom order")
+        # Keep the bar compact enough for the narrow Downloads column: the
+        # Up/Down labels already say "Move", and leaving out a caption keeps
+        # the Sort button at its full requested width instead of clipping.
+        Tooltip(reorder_bar, "Drag rows or use Move Up/Down (Alt+↑/↓) for a custom order")
         self.btn_up = tool_button(
             reorder_bar, self._icons, label="Up", icon="up",
             command=lambda: self._move_selected(-1), height=30,

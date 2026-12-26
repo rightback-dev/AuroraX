@@ -117,6 +117,21 @@ navigation collapses to a 64 px icon rail (`_sync_nav_width`). The fullscreen
 overlay reuses `ControlBar(show_now=True)` on top of the video, keeping the
 now-playing row and favourite toggle.
 
+An audio-only toggle (headset / video icon) is shared by the compact control
+bar, the fullscreen overlay and the mini player. `PlayerController` keeps the
+explicit user choice in `audio_only_override`, separate from media that is
+intrinsically audio-only: while playing it stays sticky across queue items,
+quality reloads and YouTube retry loads, hiding video with mpv's `vid=no`
+without reloading audio (`vid=auto` restores the picture).
+`EngineEvent.video_available` distinguishes a video track hidden by `vid=no`
+from media with no video track, and `LOADED` events never clear an explicit
+override.
+Stop, queue exhaustion and playback errors reset the override, which is a
+session-only state and is never written to settings. Audio-mode artwork is
+capped at 120 px in the normal window and 90 px in mini mode, for both the
+animated `music.gif` frames and the no-cover placeholder tile; changing mode
+reloads the GIF frames at the new size.
+
 ## Now-playing metadata and EPG
 
 TV/radio streams display the current song or programme in the header, window
@@ -292,7 +307,9 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   one level of non-hidden playlist subfolders, sets each nested item's `group`
   to its folder name, and removes empty playlist folders after deletions.
   `DownloadsPanel` passes `on_reorder=self._reorder` to `MediaListView` and
-  exposes Move Up / Down, a **Sort** menu and a reset button in its reorder bar:
+  exposes Move Up / Down, a **Sort** menu and a reset button in its reorder bar
+  (without a separate "Move" caption, so the Sort control keeps its full
+  requested width in the narrow panel):
   `core/download_sort.py` sorts by newest/oldest (file mtime), name A–Z/Z–A
   (natural title order), folder A–Z and largest/smallest, with relative-path
   tie-breaks; `Settings.download_sort` persists the mode (custom by default so

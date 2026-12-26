@@ -53,6 +53,7 @@ class ControlBar(ctk.CTkFrame):
         self._last_now_meta_color: str | None = None
         self._last_logo_key: object = _LOGO_UNSET
         self._last_favorite_key: tuple[bool, bool] | None = None
+        self._last_audio_only_key: tuple[bool, bool] | None = None
         self._title_tooltip: Tooltip | None = None
         self._compact_volume: bool | None = None
         self._compact_sleep: bool | None = None
@@ -124,6 +125,10 @@ class ControlBar(ctk.CTkFrame):
         self.btn_fwd = self._button(transport, "forward", lambda: controller.seek_by(settings.seek_step))
         self.btn_next = self._button(transport, "next", controller.next_track)
         self.btn_loop = self._button(transport, "loop_off", controller.cycle_repeat)
+        self.btn_audio_only = self._button(
+            transport, "headset", controller.toggle_audio_only,
+        )
+        self._audio_only_tooltip = Tooltip(self.btn_audio_only, "Audio only")
         self.btn_stop = self._button(transport, "stop", controller.stop)
 
         transport_buttons: list[ctk.CTkButton] = []
@@ -133,7 +138,8 @@ class ControlBar(ctk.CTkFrame):
             transport_buttons.append(self.btn_favorite)
         transport_buttons.extend((
             self.btn_shuffle, self.btn_prev, self.btn_back, self.btn_play,
-            self.btn_fwd, self.btn_next, self.btn_loop, self.btn_stop,
+            self.btn_fwd, self.btn_next, self.btn_loop, self.btn_audio_only,
+            self.btn_stop,
         ))
         for index, widget in enumerate(transport_buttons):
             pad = 0 if index == len(transport_buttons) - 1 else 2
@@ -246,14 +252,16 @@ class ControlBar(ctk.CTkFrame):
     def _apply_compact_layout(self, width: int) -> None:
         if width <= 1:
             return
-        compact_volume = width < (900 if not self._show_now else 950)
-        compact_sleep = width < (860 if not self._show_now else 920)
+        # Thresholds include room for the audio-only toggle in the transport;
+        # compacting earlier keeps a usable seek slider on 880-1024 px windows.
+        compact_volume = width < (980 if not self._show_now else 1010)
+        compact_sleep = width < (940 if not self._show_now else 980)
         try:
             if compact_volume != self._compact_volume:
                 self._compact_volume = compact_volume
                 if compact_volume:
                     self.volume_label.pack_forget()
-                    self.volume_slider.configure(width=60)
+                    self.volume_slider.configure(width=48)
                 else:
                     self.volume_slider.configure(width=80)
                     self.volume_label.pack(
@@ -316,6 +324,7 @@ class ControlBar(ctk.CTkFrame):
             fg_color=theme.ACCENT_SOFT if shuffle_on else theme.SURFACE_2,
             hover_color=theme.ACCENT_SOFT_HOVER if shuffle_on else theme.SURFACE_3,
         )
+        self._refresh_audio_only()
         speed_text = f"{self._c.speed:g}×"
         self.btn_speed.configure(text=speed_text)
         self._speed_tooltip.update(f"Playback speed · {speed_text}")
@@ -343,6 +352,30 @@ class ControlBar(ctk.CTkFrame):
             text_color=theme.ACCENT_ALT if remaining is not None else theme.TEXT,
         )
         self._refresh_now_playing()
+
+    def _refresh_audio_only(self) -> None:
+        override = self._c.audio_only_override
+        can_toggle = self._c.can_toggle_audio_only
+        if override:
+            hint = "Back to video + audio" if can_toggle else "Back to video for the next item"
+        elif can_toggle:
+            hint = "Audio only (hide video)"
+        else:
+            hint = "Audio only (no video available)"
+        self._audio_only_tooltip.update(hint)
+        key = (override, can_toggle)
+        if key == self._last_audio_only_key:
+            return
+        self._last_audio_only_key = key
+        try:
+            self.btn_audio_only.configure(
+                image=self._icons["video" if override else "headset"],
+                state="normal" if can_toggle else "disabled",
+                fg_color=theme.ACCENT_SOFT if override else theme.SURFACE_2,
+                hover_color=theme.ACCENT_SOFT_HOVER if override else theme.SURFACE_3,
+            )
+        except tk.TclError:
+            pass
 
     def _refresh_now_playing(self) -> None:
         if not self._show_now:
