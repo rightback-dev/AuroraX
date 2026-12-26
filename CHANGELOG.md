@@ -7,12 +7,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Reorder files in the Downloads tab**: drag rows or use the **Move Up /
-  Down** buttons (`Alt+↑/↓`) to arrange downloaded files, including files in
-  playlist subfolders. The custom order is saved per downloads folder in
+- **Reorder and sort Downloads**: drag rows or use **Move Up / Down**
+  (`Alt+↑/↓`) to arrange downloaded files, including files in playlist
+  subfolders. The custom order is saved per downloads folder in
   `data/download_order.json`, survives refresh/restart and keeps renames in
   place; new downloads appear at the top in newest-first order, and the reset
-  button restores the default newest-first list.
+  button restores the default newest-first list. A **Sort** menu also orders
+  the list by newest/oldest date, name A–Z/Z–A, folder A–Z or largest/smallest
+  file; the selected sort is saved in settings, and dragging or moving a sorted
+  row switches back to a saved custom order.
 - **Download all in the Playlist tab**: a toolbar button downloads every
   YouTube video and playlist link currently in the working Playlist through
   the existing download queue; playlist links still expand into their own
@@ -167,6 +170,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
   captures show the rounded workspace and player cards.
 
 ### Fixed
+- **YouTube Select all checkbox button no longer clipped**: the results
+  toolbar's flexible spacer column also held the Select all button, so the row
+  squeezed that button below its requested width while the neighbouring icon
+  buttons kept full size. The spacer is now its own column and the row's
+  paddings/limit entry were tightened slightly so every action button renders
+  at full width inside the panel; the integration test checks their requested
+  widths.
 - **Folder episodes play in episode order**: The **Folder** tab now sorts
   numbered episodes by season and episode number instead of alphabetical title
   order, understanding both compact names such as `S02E30 - …` and existing

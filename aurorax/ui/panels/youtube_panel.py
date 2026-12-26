@@ -198,7 +198,7 @@ class YouTubePanel(ctk.CTkFrame):
         ctk.CTkLabel(
             actions, text="Results", anchor="w", font=theme.font(10, "bold"),
             text_color=theme.TEXT_DIM,
-        ).grid(row=0, column=0, sticky="w", padx=(3, 5))
+        ).grid(row=0, column=0, sticky="w", padx=(3, 3))
         self.btn_limit_minus = ctk.CTkButton(
             actions, text="−", width=28, height=30, corner_radius=9,
             font=theme.font(12, "bold"), fg_color=theme.SURFACE_2,
@@ -209,10 +209,10 @@ class YouTubePanel(ctk.CTkFrame):
         Tooltip(self.btn_limit_minus, "Fetch fewer results")
         self.limit_var = ctk.StringVar(value=str(self._limit))
         self.limit_entry = styled_entry(
-            actions, width=46, height=30, font_size=11,
+            actions, width=42, height=30, font_size=11,
             justify="center", textvariable=self.limit_var,
         )
-        self.limit_entry.grid(row=0, column=2, padx=(4, 4))
+        self.limit_entry.grid(row=0, column=2, padx=(3, 3))
         self.limit_entry.bind("<Return>", lambda _e: self._commit_limit_entry())
         self.limit_entry.bind("<KP_Enter>", lambda _e: self._commit_limit_entry())
         self.limit_entry.bind("<FocusOut>", lambda _e: self._commit_limit_entry())
@@ -230,25 +230,25 @@ class YouTubePanel(ctk.CTkFrame):
             command=self._select_all_rows, kind="secondary",
             tooltip_text="Select all results", width=32, height=30,
         )
-        self.btn_select_all.grid(row=0, column=4, sticky="e", padx=(0, 4))
+        self.btn_select_all.grid(row=0, column=5, sticky="e", padx=(0, 3))
         self.btn_watch_later = tool_button(
             actions, self._icons, label="", icon="bookmark",
             command=self._save_selected_for_later, kind="secondary",
             tooltip_text="Save selected item(s) to Watch Later", width=32, height=30,
         )
-        self.btn_watch_later.grid(row=0, column=5)
+        self.btn_watch_later.grid(row=0, column=6)
         self.btn_copy = tool_button(
             actions, self._icons, label="", icon="copy",
             command=self._copy_selected, kind="secondary",
             tooltip_text="Copy selected YouTube link", width=32, height=30,
         )
-        self.btn_copy.grid(row=0, column=6, padx=(4, 0))
+        self.btn_copy.grid(row=0, column=7, padx=(3, 0))
         self.btn_refresh = tool_button(
             actions, self._icons, label="", icon="refresh",
             command=self._refresh_search, kind="secondary",
             tooltip_text="Refresh current YouTube search", width=32, height=30,
         )
-        self.btn_refresh.grid(row=0, column=7, padx=(4, 0))
+        self.btn_refresh.grid(row=0, column=8, padx=(3, 0))
         # Row 4: playlist-only save toggle and saved-playlists view button.
         self.playlist_row = ctk.CTkFrame(self, fg_color="transparent")
         self.playlist_row.grid(row=4, column=0, sticky="ew", padx=(8, 8), pady=(0, 6))

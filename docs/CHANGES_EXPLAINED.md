@@ -1356,3 +1356,33 @@ keyboard, just like the Playlist and Favorites lists:
 - Files deleted outside or inside AuroraX are simply skipped when applying the
   saved order; the JSON is written atomically and corrupt state is moved aside
   like the other persisted stores.
+
+### 11.15 Sort the Downloads tab by name, date or other criteria
+
+The Downloads reorder bar now has a **Sort:** menu beside the reset button:
+
+- Choose **Newest first** or **Oldest first** by file date, **Name A–Z** or
+  **Name Z–A** using natural title ordering (`Track 2` before `Track 10`),
+  **Folder A–Z** for playlist folders, or **Largest first / Smallest first** by
+  file size. Equal values fall back to the relative path so the list stays
+  stable between refreshes.
+- The selected mode is stored as `download_sort` in `settings.json`, so it is
+  remembered across restarts. **Custom order** remains the default and keeps
+  using the saved drag-and-drop order from `data/download_order.json`.
+- Dragging a row or using **Move Up / Move Down** while another sort is active
+  switches the menu back to Custom order and saves the resulting list. Picking
+  a different sort does not erase the saved custom order, and the reset button
+  clears it and returns to newest-first.
+- The sorting rules live in the pure `core/download_sort.py` module and are
+  unit-tested separately from the panel.
+
+### 11.16 YouTube Select all checkbox button no longer clipped
+
+The YouTube results toolbar had its flexible spacer column attached to the
+**Select all** checkbox button. When the row needed a few more pixels than the
+372 px panel card offered, Tk shrank that weighted column, making the checkbox
+button narrower than the matching Watch Later, Copy and Refresh buttons and
+clipping its edges. The spacer is now an empty weighted column, keeping the
+four icon buttons full-width, with slightly tighter row padding and a 42 px
+limit entry so everything fits inside the panel. The integration test asserts
+that each action button renders at least its requested width.

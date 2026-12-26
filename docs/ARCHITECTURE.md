@@ -7,6 +7,7 @@ aurorax/
   core/                 pure data + logic, no tkinter, no mpv, no I/O
     models.py            MediaItem, MediaKind, RepeatMode, PlaybackStatus
     play_queue.py         PlayQueue: order/shuffle/repeat + move_item(), unit-tested directly
+    download_sort.py       Downloads tab sort modes, labels and stable sort keys (pure)
     formatting.py          format_time(), natural_key() for "track2" < "track10"
     metadata.py            ICY/stream title + embedded ID3 songInfo extraction,
                            track_search_query() for current-track lookup (pure)
@@ -211,7 +212,11 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   `storage/download_order.py`: refresh places new files on top (newest first),
   then existing files in the saved order, ignoring deleted entries; renames
   update the saved path in place, and the reset button clears the folder's
-  saved order. Playback positions live in the v4
+  saved order and returns to newest-first. `Settings.download_sort` stores the
+  chosen sort mode (`core/download_sort.py` supplies the labels and pure stable
+  sorting by date, name, folder or size); custom mode applies the saved manual
+  order, while choosing any other sort leaves the saved order untouched until a
+  drag or Move Up/Down switches back to custom. Playback positions live in the v4
   `playback_positions` table keyed by `core/metadata.resume_key()` (canonical
   YouTube video ID or raw URI); `core/models.is_resumable()` restricts resuming
   to finite-duration, non-EPG, non-radio items and `PlayerController` throttles
@@ -287,11 +292,15 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   one level of non-hidden playlist subfolders, sets each nested item's `group`
   to its folder name, and removes empty playlist folders after deletions.
   `DownloadsPanel` passes `on_reorder=self._reorder` to `MediaListView` and
-  exposes Move Up / Down plus a reset button in its reorder bar: drag or
-  keyboard moves save the full visible folder order relative to the downloads
-  root through `DownloadOrderStore`, refresh merges newly found files at the
-  top and stale entries are ignored. Renaming a file rewrites its stored order
-  entry in place so it does not jump to the top.
+  exposes Move Up / Down, a **Sort** menu and a reset button in its reorder bar:
+  `core/download_sort.py` sorts by newest/oldest (file mtime), name A–Z/Z–A
+  (natural title order), folder A–Z and largest/smallest, with relative-path
+  tie-breaks; `Settings.download_sort` persists the mode (custom by default so
+  existing manual orders keep working) and a drag or keyboard move saves the
+  full visible folder order relative to the downloads root through
+  `DownloadOrderStore` and switches back to custom. Refresh merges newly found
+  files at the top and stale entries are ignored. Renaming a file rewrites its
+  stored order entry in place so it does not jump to the top in custom mode.
   Startup cleanup walks direct child folders too (clearing orphaned
   `.incomplete/` and temporary files while skipping folders still referenced
   by a saved download queue). It wires `on_rename` from

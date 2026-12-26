@@ -960,12 +960,14 @@ def test_downloads_reorder_buttons_drag_reset_and_persistence(tmp_path, monkeypa
         assert [item.title for item in lv.items] == ["D", "C", "B", "A"]
         for button in (
             downloads.btn_up, downloads.btn_down, downloads.btn_reset_order,
+            downloads.sort_button,
         ):
             assert button.winfo_ismapped()
             assert (
                 button.winfo_rootx() + button.winfo_width()
                 <= downloads.winfo_rootx() + downloads.winfo_width()
             )
+        assert downloads.sort_button.cget("text") == "Sort: Custom ▾"
 
         lv.reveal_index(0)
         downloads.btn_down.invoke()
@@ -999,6 +1001,34 @@ def test_downloads_reorder_buttons_drag_reset_and_persistence(tmp_path, monkeypa
         downloads.btn_reset_order.invoke()
         assert [item.title for item in lv.items] == ["E", "D", "C", "B", "A"]
         assert DownloadOrderStore(order_path).order_for(folder) == ()
+
+        downloads._on_sort_change("name")
+        assert [item.title for item in lv.items] == ["A", "B", "C", "D", "E"]
+        assert downloads.sort_button.cget("text") == "Sort: Name A–Z ▾"
+        assert app.settings.download_sort == "name"
+        from aurorax.storage.settings import SettingsStore
+
+        settings_path = tmp_path / "config" / "settings.json"
+        assert settings_path.is_file()
+        assert SettingsStore(settings_path).load().download_sort == "name"
+
+        downloads._on_sort_change("name_desc")
+        assert [item.title for item in lv.items] == ["E", "D", "C", "B", "A"]
+        downloads._on_sort_change("oldest")
+        assert [item.title for item in lv.items] == ["A", "B", "C", "D", "E"]
+
+        # Moving a row while sorted switches back to and saves a custom order.
+        lv.reveal_index(0)
+        downloads.btn_down.invoke()
+        assert [item.title for item in lv.items] == ["B", "A", "C", "D", "E"]
+        assert downloads.sort_button.cget("text") == "Sort: Custom ▾"
+        assert app.settings.download_sort == "custom"
+        assert SettingsStore(settings_path).load().download_sort == "custom"
+        assert DownloadOrderStore(order_path).order_for(folder) == (
+            "B.mp4", "A.mp4", "C.mp4", "D.mp4", "E.mp4",
+        )
+        downloads.refresh()
+        assert [item.title for item in lv.items] == ["B", "A", "C", "D", "E"]
     finally:
         app._on_close()
         gc.unfreeze()
@@ -2708,6 +2738,11 @@ def test_youtube_playlists_drilldown_saved_and_context_actions(tmp_path, monkeyp
             youtube.btn_select_all.winfo_rootx() + youtube.btn_select_all.winfo_width()
             <= youtube.btn_watch_later.winfo_rootx()
         )
+        for button in (
+            youtube.btn_select_all, youtube.btn_watch_later,
+            youtube.btn_copy, youtube.btn_refresh,
+        ):
+            assert button.winfo_width() >= button.winfo_reqwidth()
         assert (
             youtube.btn_refresh.winfo_rootx() + youtube.btn_refresh.winfo_width()
             <= youtube.winfo_rootx() + youtube.winfo_width()

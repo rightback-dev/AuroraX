@@ -494,6 +494,7 @@ class App(ctk.CTk):
                 on_add_to_playlist=self._add_to_playlist, icons=icons,
                 on_pause_download=self._toggle_pause_download,
                 on_cancel_download=self._cancel_download,
+                on_settings_changed=lambda: self._settings_store.save(),
             )
             self.downloads_panel = panel
             panel.update_progress(self._download_jobs)

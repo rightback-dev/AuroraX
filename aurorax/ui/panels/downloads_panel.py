@@ -13,6 +13,14 @@ import customtkinter as ctk
 
 from aurorax import config
 from aurorax.config import MEDIA_EXTS
+from aurorax.core.download_sort import (
+    DOWNLOAD_SORT_DEFAULT,
+    DOWNLOAD_SORT_LABELS,
+    DOWNLOAD_SORT_SHORT_LABELS,
+    DownloadSortEntry,
+    normalize_download_sort,
+    sort_download_entries,
+)
 from aurorax.core.models import MediaItem
 from aurorax.core.play_queue import move_item
 from aurorax.services.controller import PlayerController
@@ -29,7 +37,8 @@ from aurorax.ui import dialogs, theme
 from aurorax.ui.icons import get_icons
 from aurorax.ui.media_list import MediaListView
 from aurorax.ui.panels import add_selected_to_favorites
-from aurorax.ui.widgets import ElidedLabel, tool_button
+from aurorax.ui.popup_menu import PopupMenu
+from aurorax.ui.widgets import ElidedLabel, Tooltip, tool_button
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +48,7 @@ class DownloadsPanel(ctk.CTkFrame):
         self, master, controller: PlayerController, settings: Settings,
         history: HistoryStore, logos: LogoService, *, on_add_to_playlist=None,
         icons: dict | None = None, on_pause_download=None, on_cancel_download=None,
-        order_store: DownloadOrderStore | None = None,
+        on_settings_changed=None, order_store: DownloadOrderStore | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._c = controller
@@ -49,6 +58,7 @@ class DownloadsPanel(ctk.CTkFrame):
         self._icons = icons or get_icons()
         self._on_pause_download = on_pause_download
         self._on_cancel_download = on_cancel_download
+        self._on_settings_changed = on_settings_changed
         self._order_store = order_store or DownloadOrderStore(
             config.data_dir() / "download_order.json"
         )
@@ -77,10 +87,12 @@ class DownloadsPanel(ctk.CTkFrame):
 
         reorder_bar = ctk.CTkFrame(self, fg_color="transparent")
         reorder_bar.grid(row=1, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
-        ctk.CTkLabel(
+        move_label = ctk.CTkLabel(
             reorder_bar, text="Move", anchor="w", font=theme.font(10, "bold"),
             text_color=theme.TEXT_DIM,
-        ).pack(side="left", padx=(3, 6))
+        )
+        move_label.pack(side="left", padx=(3, 6))
+        Tooltip(move_label, "Drag rows or use Move Up/Down (Alt+↑/↓) for a custom order")
         self.btn_up = tool_button(
             reorder_bar, self._icons, label="Up", icon="up",
             command=lambda: self._move_selected(-1), height=30,
@@ -93,16 +105,23 @@ class DownloadsPanel(ctk.CTkFrame):
             tooltip_text="Move the selected download down (Alt+↓); drag rows to reorder",
         )
         self.btn_down.pack(side="left", padx=(0, 4))
-        ctk.CTkLabel(
-            reorder_bar, text="or drag rows", anchor="w",
-            font=theme.font(10), text_color=theme.TEXT_DIM,
-        ).pack(side="left", padx=(6, 0))
         self.btn_reset_order = tool_button(
             reorder_bar, self._icons, icon="refresh", width=30, height=30,
             command=self._reset_order,
             tooltip_text="Restore newest-first order",
         )
         self.btn_reset_order.pack(side="right", padx=(4, 2))
+        self.sort_button = ctk.CTkButton(
+            reorder_bar, text="", command=self._open_sort_menu, width=122, height=30,
+            corner_radius=9, border_spacing=0, font=theme.font(10),
+            fg_color=theme.SURFACE_2, hover_color=theme.SURFACE_3,
+            text_color=theme.TEXT_MUTED,
+        )
+        self.sort_button.pack(side="right", padx=(4, 0))
+        Tooltip(
+            self.sort_button,
+            "Sort by name, date, folder or size (drag rows to use a custom order)",
+        )
 
         self.progress_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.progress_frame.grid(row=2, column=0, sticky="ew", padx=(8, 8), pady=(0, 4))
@@ -115,6 +134,7 @@ class DownloadsPanel(ctk.CTkFrame):
             history=history, logos=logos, on_reorder=self._reorder,
         )
         self.list_view.grid(row=3, column=0, sticky="nsew")
+        self._update_sort_button()
         self.refresh()
 
     def update_progress(self, jobs: dict) -> None:
@@ -236,12 +256,14 @@ class DownloadsPanel(ctk.CTkFrame):
                 return None
 
     def refresh(self) -> None:
-        """Scan the downloads folder and playlist subfolders (saved or newest first)."""
+        """Scan the downloads folder and playlist subfolders using the selected sort."""
+        self._update_sort_button()
         folder = self._settings.effective_download_dir
         if not folder.is_dir():
             self.list_view.set_items(())
             return
-        found: list[tuple[float, Path, str | None, str]] = []
+        found: list[DownloadSortEntry] = []
+        paths: dict[str, Path] = {}
         try:
             entries = list(folder.iterdir())
         except OSError:
@@ -268,25 +290,40 @@ class DownloadsPanel(ctk.CTkFrame):
                 if rel is None:
                     continue
                 try:
-                    found.append((path.stat().st_mtime, path, group, rel))
+                    stat = path.stat()
                 except OSError:
                     continue
-        found.sort(key=lambda entry: entry[0], reverse=True)
-        saved = self._order_store.order_for(folder)
-        if saved:
-            rank = {rel: index for index, rel in enumerate(saved)}
-            # New downloads stay at the top in newest-first order; the existing
-            # custom arrangement below them is preserved.
-            found = [entry for entry in found if entry[3] not in rank] + sorted(
-                (entry for entry in found if entry[3] in rank),
-                key=lambda entry: rank[entry[3]],
-            )
+                found.append(DownloadSortEntry(
+                    relative_path=rel,
+                    title=path.stem,
+                    folder=group or "",
+                    modified=stat.st_mtime,
+                    size=stat.st_size,
+                ))
+                paths[rel] = path
+
+        mode = self._current_sort()
+        if mode == "custom":
+            found.sort(key=lambda record: record.modified, reverse=True)
+            saved = self._order_store.order_for(folder)
+            if saved:
+                rank = {rel: index for index, rel in enumerate(saved)}
+                # New downloads stay at the top in newest-first order; the existing
+                # custom arrangement below them is preserved.
+                found = [record for record in found if record.relative_path not in rank] + sorted(
+                    (record for record in found if record.relative_path in rank),
+                    key=lambda record: rank[record.relative_path],
+                )
+        else:
+            found = sort_download_entries(found, mode)
+
         items = []
-        for _mtime, path, group, _rel in found:
+        for record in found:
+            path = paths[record.relative_path]
             item = MediaItem.from_path(path)
             changes = {}
-            if group:
-                changes["group"] = group
+            if record.folder:
+                changes["group"] = record.folder
             logo = thumbnail_url_for_filename(path.name)
             if logo:
                 changes["logo"] = logo
@@ -294,6 +331,54 @@ class DownloadsPanel(ctk.CTkFrame):
                 item = replace(item, **changes)
             items.append(item)
         self.list_view.set_items(items)
+
+    def _current_sort(self) -> str:
+        return normalize_download_sort(
+            getattr(self._settings, "download_sort", DOWNLOAD_SORT_DEFAULT)
+        )
+
+    def _update_sort_button(self) -> None:
+        mode = self._current_sort()
+        short = DOWNLOAD_SORT_SHORT_LABELS.get(
+            mode, DOWNLOAD_SORT_SHORT_LABELS[DOWNLOAD_SORT_DEFAULT]
+        )
+        try:
+            self.sort_button.configure(text=f"Sort: {short} ▾")
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _open_sort_menu(self) -> None:
+        entries = [
+            (label, lambda value=mode: self._on_sort_change(value))
+            for mode, label in DOWNLOAD_SORT_LABELS.items()
+        ]
+        menu = PopupMenu(self, entries, width=184)
+        x = self.sort_button.winfo_rootx()
+        y = self.sort_button.winfo_rooty() + self.sort_button.winfo_height() + 4
+        menu.show_at(x, y)
+
+    def _on_sort_change(self, mode: str) -> None:
+        mode = normalize_download_sort(mode)
+        if mode == self._current_sort():
+            self.refresh()
+            return
+        self._settings.download_sort = mode
+        self._notify_settings_changed()
+        self._update_sort_button()
+        self.refresh()
+
+    def _set_sort_mode(self, mode: str) -> None:
+        mode = normalize_download_sort(mode)
+        if mode == self._current_sort():
+            self._update_sort_button()
+            return
+        self._settings.download_sort = mode
+        self._notify_settings_changed()
+        self._update_sort_button()
+
+    def _notify_settings_changed(self) -> None:
+        if callable(self._on_settings_changed):
+            self._on_settings_changed()
 
     def _move_selected(self, step: int) -> None:
         self.list_view._reorder_selected(step)
@@ -316,11 +401,14 @@ class DownloadsPanel(ctk.CTkFrame):
         if after == list(before):
             return
         self._save_order(after)
+        if self._current_sort() != "custom":
+            self._set_sort_mode("custom")
         self.list_view.set_items(after)
         self.list_view.reveal_index(max(0, min(int(to_index), len(after) - 1)))
 
     def _reset_order(self) -> None:
         self._order_store.clear(self._settings.effective_download_dir)
+        self._set_sort_mode("newest")
         self.refresh()
 
     def _play_from(self, index: int) -> None:

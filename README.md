@@ -59,7 +59,8 @@ Screenshots use demo data.*
   list): play, search, Open Folder, **Rename** (right-click or `F2`, keeping
   the file extension), reorder by dragging rows or with **Move Up / Down**
   (`Alt+↑/↓`, persisted per downloads folder, with a reset button for
-  newest-first order), Remove / Clear with confirmation, Add to Playlist and
+  newest-first order), sort by **newest/oldest date, name, folder or file
+  size**, Remove / Clear with confirmation, Add to Playlist and
   Star. **Download all** on YouTube playlists saves each playlist's videos
   into a subfolder named after the playlist inside the downloads folder, and
   the Downloads tab groups those files by playlist folder. Interrupted downloads are **resumable**: closing the app stops the

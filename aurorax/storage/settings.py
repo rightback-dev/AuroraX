@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from aurorax import config
+from aurorax.core.download_sort import DOWNLOAD_SORT_DEFAULT, normalize_download_sort
 from aurorax.core.models import RepeatMode
 from aurorax.storage.fileio import atomic_write_text
 
@@ -61,6 +62,7 @@ class Settings:
     youtube_quality: str = YT_QUALITY_DEFAULT  # YouTube playback quality: 360p..1080p / best
     radio_sort: str = "clickcount"  # Radio Browser ordering: clickcount/votes/bitrate/name
     download_dir: str = ""  # empty -> ~/Downloads/AuroraX
+    download_sort: str = DOWNLOAD_SORT_DEFAULT  # custom/newest/oldest/name/folder/size
     download_quality_mode: str = "ask"  # "ask" every time, or reuse youtube_quality
     resume_playback: bool = True  # remember position in local files / YouTube videos
     playback_speed: float = 1.0  # mpv playback speed (0.5x - 2.0x)
@@ -134,6 +136,7 @@ class Settings:
         if clean["playlist_import_mode"] not in PLAYLIST_IMPORT_MODES:
             clean["playlist_import_mode"] = defaults.playlist_import_mode
         clean["download_dir"] = clean["download_dir"].strip()[:400]
+        clean["download_sort"] = normalize_download_sort(clean["download_sort"])
         clean["playback_speed"] = max(0.5, min(2.0, clean["playback_speed"]))
         clean["youtube_last_query"] = clean["youtube_last_query"].strip()[:200]
         if not clean["youtube_remember_query"]:
