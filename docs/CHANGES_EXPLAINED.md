@@ -1324,3 +1324,16 @@ data (`AURORAX_HOME` in a temporary folder) using the current rounded cards and
 player: YouTube Playlists in the dark theme, the Recent tab with resume badges,
 the centred Settings dialog scrolled to the **Appearance → Theme** control, and
 the same workspace in the **Light** theme.
+
+### 11.13 Episode order when opening a local folder
+
+Local folders used to sort purely by natural filename order, so a downloaded
+TV season played alphabetically by episode title (`A New Hope` before
+`Episode 1`, or episode 30 before episode 6 when titles started with different
+letters). `core/formatting.py` now has `episode_sort_key()`, which recognises
+both compact `S02E03` names and the older `Title | FULL EPISODE 3 | Season 2`
+style, and `services/library.py` sorts numbered files by season and episode
+before falling back to the existing natural order for non-episode media. The
+newly downloaded episodes use zero-padded `S02E30 - Title [id].mp4` names so
+their order also matches the rest of the season in the Folder tab; existing
+files keep their names, so no history, favourite or resume records move.

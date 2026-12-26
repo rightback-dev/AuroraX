@@ -161,6 +161,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
   captures show the rounded workspace and player cards.
 
 ### Fixed
+- **Folder episodes play in episode order**: The **Folder** tab now sorts
+  numbered episodes by season and episode number instead of alphabetical title
+  order, understanding both compact names such as `S02E30 - …` and existing
+  YouTube names such as `Title | FULL EPISODE 30 | Season 2`. Folders without
+  episode numbers keep the existing natural sort (`track2` before `track10`).
 - **Downloads toolbar favourite button no longer clipped**: the toolbar uses
   4 px outer padding and 2 px gaps (none after the final button), so the
   icon-only favourite star fits fully inside the Downloads panel card with its

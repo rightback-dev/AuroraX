@@ -1,6 +1,6 @@
 import pytest
 
-from aurorax.core.formatting import format_time, natural_key
+from aurorax.core.formatting import episode_sort_key, format_time, natural_key
 from aurorax.core.models import (
     MediaItem,
     MediaKind,
@@ -138,3 +138,16 @@ def test_natural_key_orders_numbers_numerically():
         "track1.mp3", "Track2.mp3", "track02.mp3", "track10.mp3",
     ]
     assert sorted(["b", "A", "c"], key=natural_key) == ["A", "b", "c"]
+
+
+def test_episode_sort_key_parses_compact_and_youtube_title_styles():
+    assert episode_sort_key("S02E30 - The Lost Lapras [abc].mp4") == (2, 30)
+    assert episode_sort_key("show.s2e03.mkv") == (2, 3)
+    assert episode_sort_key(
+        "The Misty Mermaid ｜ POKÉMON FULL EPISODE 6 ｜ Season 2 [id].mp4"
+    ) == (2, 6)
+    assert episode_sort_key("Title | EPISODE 10 | Season 2 [id].mp4") == (2, 10)
+    assert episode_sort_key("Title | FULL EPISODE 37 | Season 2 [id].mp4") == (2, 37)
+    assert episode_sort_key("Episode 12 - Title.mp4") == (0, 12)
+    assert episode_sort_key("track10.mp3") is None
+    assert episode_sort_key("Season 2 Trailer.mp4") is None
