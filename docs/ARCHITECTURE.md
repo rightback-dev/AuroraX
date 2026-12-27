@@ -140,10 +140,13 @@ mask. Anything that is not 16:9 is fully visible, and a matching 16:9
 thumbnail fills a 16:9 full screen just like video. `App` selects
 those sizes in `_audio_art_size()` / `_stage_cover_size()`, `_refresh_video()`
 calls `VideoView.show_logo(..., fill=...)` and reloads on resize (debounced via
-`_apply_stage_art_size()`) and mode changes; `LogoService` caches 1280 px logo
-sources under the versioned `v3` cache key so enlarged covers stay sharp while
-shared cache images are never mutated in place. Square list/header icons keep
-using `_from_file()` / `photo()`.
+`_apply_stage_art_size()`) and mode changes; `LogoService` fetches remote
+artwork through `ytdlp.thumbnail_url_candidates()` (YouTube `maxresdefault` →
+`hq720` → `sddefault` → `hqdefault` → `mqdefault`, skipping placeholders
+smaller than 320×180) and caches 1280 px logo sources under the versioned `v3`
+cache key so enlarged covers stay sharp while shared cache images are never
+mutated in place. Square list/header icons keep using `_from_file()` /
+`photo()`.
 
 ## Now-playing metadata and EPG
 
@@ -344,9 +347,10 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   keyed by output filename (`store_thumbnail()`, `cached_thumbnail()`,
   `rename_thumbnail()`, `remove_thumbnail()`); `source_thumbnail_bytes()`
   preserves a local logo, fetches a YouTube thumbnail or extracts a video frame
-  through ffmpeg (`extract_video_thumbnail_bytes()`) without modifying the
-  source. The worker sends thumbnail bytes on `_audio_thumb_results` for the
-  progress row, and stores the cached artwork after conversion succeeds.
+  through ffmpeg (`extract_video_thumbnail_bytes()`, up to 1280 px) without
+  modifying the source. The worker sends thumbnail bytes on
+  `_audio_thumb_results` for the progress row, and stores the cached artwork
+  after conversion succeeds.
 - The Downloads tab derives each local file's thumbnail from the cached
   converted-audio artwork (`thumbnails.cached_thumbnail_uri()`) or the
   `[video_id]` suffix yt-dlp adds to saved filenames

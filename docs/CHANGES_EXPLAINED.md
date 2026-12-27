@@ -1396,10 +1396,12 @@ the screen, if smaller); the standard 340×230 is the minimum. **Settings →
 Mini player** offers matching size choices — 340×230 (standard), 480×320,
 640×420, 800×560 (maximum), a Custom… width×height entry and **Restore
 340×230** — and preset/custom changes apply immediately while the mini player is
-open and re-centre it. The chosen size is saved in `settings.json`
-(`mini_width`/`mini_height`) shortly after resizing (debounced) and again on
-closing, so the next launch opens the mini player at the same size while the
-normal window keeps its own separate geometry.
+open and re-centre it. The size dropdown was widened to 176 px so the full
+preset labels (including `800×560 (maximum)`) are readable. The chosen size
+is saved in `settings.json` (`mini_width`/`mini_height`) shortly after
+resizing (debounced) and again on closing, so the next launch opens the mini
+player at the same size while the normal window keeps its own separate
+geometry.
 
 ### 11.18 Cover artwork fits the stage; placeholders stay small
 
@@ -1411,8 +1413,10 @@ full screen and sit centred with black letterbox/pillarbox bars wherever the
 normal or mini stage has a different shape, so the entire image stays visible
 instead of being cropped. Images
 fetched from the internet are cached at up to 1280 px (under the `v3` cache
-version), and YouTube thumbnails request the sharpest available size first
-(`maxresdefault` → `hq720` → `sddefault` → `hqdefault`) so scaled covers stay
+version), and converted-audio frame thumbnails are captured at up to 1280 px as
+well. YouTube thumbnails request the sharpest available size first
+(`maxresdefault` → `hq720` → `sddefault` → `hqdefault` → `mqdefault`) and skip
+low-resolution placeholder images (under 320×180), so scaled covers stay
 clear. The source cache file stays untouched while covers are fitted to the
 live stage size. The animated music GIF and no-cover placeholder keep their
 small, fixed pre-11.18 sizing — 120 px in normal/full-screen mode and 90 px in

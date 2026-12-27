@@ -25,12 +25,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
   800×560), a custom size and Restore standard; changes apply live while mini
   mode is open, and the chosen size is persisted in `settings.json`
   (`mini_width`/`mini_height`) across restarts while the normal window keeps its
-  own geometry.
-- **Stage-filling cover artwork with small fixed placeholders**: real cover
-  artwork fills and crops the player stage with rounded corners in normal, mini
-  and full-screen modes from high-resolution cached sources (`v2`, up to
-  1024 px), while the animated music GIF and no-cover placeholder stay at their
-  small fixed sizes (120 px normal/full-screen, 90 px mini).
+  own geometry. The size dropdown is wide enough (176 px) to show the full
+  preset labels.
+- **Stage-fitting cover artwork, high-resolution thumbnails and small fixed
+  placeholders**: real cover artwork is fitted inside the player stage with
+  rounded corners in normal, mini and full-screen modes, preserving aspect
+  ratio so the entire image stays visible. 16:9 thumbnails fill a 16:9 full
+  screen like video and sit centred with black letterbox/pillarbox bars on
+  differently shaped stages instead of being cropped. Internet images are
+  cached at up to 1280 px (`v3`), YouTube thumbnails request the sharpest
+  available size first (`maxresdefault` → `hq720` → `sddefault` → `hqdefault`
+  → `mqdefault`) and skip low-resolution placeholder images (under 320×180);
+  converted-audio frame thumbnails are also kept up to 1280 px. The animated
+  music GIF and no-cover placeholder stay at their small fixed sizes (120 px
+  normal/full-screen, 90 px mini).
 - **YouTube Select-all toggle**: the Select all button selects every result,
   and clicking it again when all are selected clears the selection; its
   tooltip and status text update accordingly.
@@ -184,10 +192,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
   lag and no separate popup; closing uses the window's own `×`.
 
 ### Changed
-- **Audio artwork sizes**: the animated music GIF and no-artwork placeholder
-  now scale responsively with the player stage — larger in full screen and mini
-  mode — instead of using fixed 120 px / 90 px caps, and cover art is rendered
-  from a 1024 px source cache for sharper enlarged artwork.
+- **Audio-only artwork sizes**: the animated music GIF and no-artwork
+  placeholder keep small fixed sizes (120 px normal/full-screen, 90 px mini)
+  instead of scaling with the stage, while real cover artwork is fitted inside
+  the whole stage (letterboxed/pillarboxed, never cropped) from the
+  high-resolution `v3` cache described above.
 - **Header `?` and Settings buttons** now share Mini/Queue's rounded bordered
   surface-button styling instead of transparent ghost buttons.
 - **Compact transport spacing** folds volume/sleep controls earlier on narrow
