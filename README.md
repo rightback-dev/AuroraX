@@ -7,7 +7,6 @@
 **A lightweight, cross-platform media player for local media, playlists, IPTV, internet radio and YouTube — built with Python, CustomTkinter and mpv.**
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/github/actions/workflow/status/rightback-dev/AuroraX/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/rightback-dev/AuroraX/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
 [![Version](https://img.shields.io/badge/version-1.1.0-2563eb?style=flat-square)](CHANGELOG.md)
 
