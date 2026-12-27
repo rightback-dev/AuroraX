@@ -161,9 +161,9 @@ def test_logo_download_falls_back_to_high_res_youtube_thumbnail(
     tmp_path, monkeypatch,
 ):
     import io
+    from urllib.error import HTTPError
 
     from PIL import Image
-    from urllib.error import HTTPError
 
     service, _tasks = _service(tmp_path, monkeypatch)
     requests = []

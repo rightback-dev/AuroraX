@@ -3433,7 +3433,9 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
     from aurorax.ui import theme
     from aurorax.ui.main_window import App
     from aurorax.ui.video_view import (
-        ART_SIZE_MINI, ART_SIZE_NORMAL, art_size_for_stage,
+        ART_SIZE_MINI,
+        ART_SIZE_NORMAL,
+        art_size_for_stage,
     )
 
     try:
@@ -4669,8 +4671,8 @@ def test_audio_conversion_progress_thumbnail_and_cached_cover(tmp_path, monkeypa
 
     monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
     import io
-    import time
     import threading
+    import time
     from pathlib import Path
 
     from PIL import Image
