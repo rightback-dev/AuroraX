@@ -82,34 +82,10 @@ class LogoService:
 
         ``on_ready`` is called on the UI thread once a downloaded logo lands.
         """
-        source = (item.logo or "").strip()
-        if source.startswith(("http://", "https://")):
-            path = self._path_for(source)
-            if path.is_file():
-                return self._from_file(path, size)
-            if (
-                source not in self._pending
-                and len(self._pending) < self._max_pending
-                and not config.low_memory(384)
-            ):
-                self._pending.add(source)
-                self._tasks.submit(
-                    lambda: self._download(source),
-                    lambda result: self._downloaded(source, result, on_ready),
-                    lambda exc: self._pending.discard(source),
-                )
+        path = self._artwork_path(item, on_ready)
+        if path is None:
             return self._placeholder(item.title, size)
-        if source:
-            try:
-                path = Path(source).expanduser()
-            except OSError:
-                path = None
-            if path is not None and path.is_file():
-                return self._from_file(path, size)
-        cached = self._cached_local_artwork(item)
-        if cached is not None:
-            return self._from_file(cached, size)
-        return self._placeholder(item.title, size)
+        return self._from_file(path, size)
 
     def has_artwork(self, item: MediaItem | None) -> bool:
         """True when an item has a logo/cover or cached converted-audio art."""
@@ -146,11 +122,40 @@ class LogoService:
             return self._placeholder(item.title, placeholder_size)
         if width <= 1 or height <= 1:
             return self._placeholder(item.title, placeholder_size)
+        path = self._artwork_path(item, on_ready)
+        if path is None:
+            return self._placeholder(item.title, placeholder_size)
+        return self._cover_from_file(path, width, height, radius)
+
+    def native_photo(
+        self, item: MediaItem, width: int, height: int, radius: int = 0,
+        on_ready=None, *, placeholder_size: int = 120,
+    ) -> ImageTk.PhotoImage:
+        """Render ``item``'s artwork at its native pixel size, never enlarged.
+
+        Radio station favicons are small by design; blowing them up to the
+        player stage makes them blurry. The image is centred on a stage-sized
+        black backdrop and only shrunk if it would overflow the stage.
+        """
+        try:
+            width, height, radius = int(width), int(height), int(radius)
+        except (TypeError, ValueError):
+            return self._placeholder(item.title, placeholder_size)
+        if width <= 1 or height <= 1:
+            return self._placeholder(item.title, placeholder_size)
+        path = self._artwork_path(item, on_ready)
+        if path is None:
+            return self._placeholder(item.title, placeholder_size)
+        return self._native_from_file(path, width, height, radius)
+
+    # ---------------------------------------------------------------- internals
+    def _artwork_path(self, item: MediaItem, on_ready=None) -> Path | None:
+        """Resolve a local/cached artwork path, starting a remote download if needed."""
         source = (item.logo or "").strip()
         if source.startswith(("http://", "https://")):
             path = self._path_for(source)
             if path.is_file():
-                return self._cover_from_file(path, width, height, radius)
+                return path
             if (
                 source not in self._pending
                 and len(self._pending) < self._max_pending
@@ -162,20 +167,16 @@ class LogoService:
                     lambda result: self._downloaded(source, result, on_ready),
                     lambda exc: self._pending.discard(source),
                 )
-            return self._placeholder(item.title, placeholder_size)
+            return None
         if source:
             try:
                 path = Path(source).expanduser()
             except OSError:
                 path = None
             if path is not None and path.is_file():
-                return self._cover_from_file(path, width, height, radius)
-        cached = self._cached_local_artwork(item)
-        if cached is not None:
-            return self._cover_from_file(cached, width, height, radius)
-        return self._placeholder(item.title, placeholder_size)
+                return path
+        return self._cached_local_artwork(item)
 
-    # ---------------------------------------------------------------- internals
     def prune_cache(
         self,
         max_age_days: int | None = None,
@@ -317,6 +318,40 @@ class LogoService:
         left = (width - resized_w) // 2
         top = (height - resized_h) // 2
         stage.alpha_composite(resized, (left, top))
+        if radius > 0:
+            radius = min(radius, width // 2, height // 2)
+            mask = Image.new("L", (width, height), 0)
+            ImageDraw.Draw(mask).rounded_rectangle(
+                [0, 0, width - 1, height - 1], radius=radius, fill=255,
+            )
+            stage.putalpha(
+                ImageChops.multiply(stage.getchannel("A"), mask)
+            )
+        photo = ImageTk.PhotoImage(stage)
+        self._store_photo(key, photo)
+        return photo
+
+    def _native_from_file(
+        self, path: Path, width: int, height: int, radius: int = 0,
+    ) -> ImageTk.PhotoImage:
+        """Centre artwork on ``width × height`` without ever enlarging it."""
+        key = ("native", str(path), width, height, radius)
+        cached = self._photos.get(key)
+        if cached is not None:
+            self._photos.move_to_end(key)
+            return cached
+        try:
+            with Image.open(path) as raw:
+                image = raw.convert("RGBA")
+        except OSError:
+            return self._placeholder(path.stem, min(120, width, height))
+        # Shrink only to avoid overflowing the stage; small logos stay native.
+        if image.width > width or image.height > height:
+            image.thumbnail((width, height), _LANCZOS)
+        stage = Image.new("RGBA", (width, height), (0, 0, 0, 255))
+        left = (width - image.width) // 2
+        top = (height - image.height) // 2
+        stage.alpha_composite(image, (left, top))
         if radius > 0:
             radius = min(radius, width // 2, height // 2)
             mask = Image.new("L", (width, height), 0)

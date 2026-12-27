@@ -374,7 +374,11 @@ placeholder image back, so the “show animated art” branch was never reached.
 1. If audio is active, animated artwork is enabled in Settings, and the item
    has **no** cover/logo → show the animated visual.
 2. If the item has a cover/logo → load and show that image (so real station
-   or channel logos still win).
+   or channel logos still win). Radio station favicons are shown at their
+   native resolution centred on the black stage (`LogoService.native_photo()`),
+   never enlarged — so small station icons stay crisp instead of blurry.
+   Local music covers and other artwork still fit the whole stage via
+   `cover_photo()`.
 3. If artwork is disabled and there is no image → show the neutral
    placeholder.
 4. For normal video → hide both and let mpv draw the video.

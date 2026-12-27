@@ -5042,3 +5042,54 @@ def test_youtube_select_all_toggles_deselects_and_updates_tooltip(
     finally:
         app._on_close()
         gc.unfreeze()
+
+
+def test_radio_favicon_stays_unscaled_in_player_stage(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import gc
+
+    from PIL import Image
+
+    from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        app.update()
+        favicon = tmp_path / "station.png"
+        Image.new("RGBA", (48, 48), (220, 60, 60, 255)).save(favicon)
+        station = MediaItem.from_uri(
+            "https://ice1.somafm.com/groovesalad-128-mp3", "Groove Salad",
+            logo=str(favicon), kind=MediaKind.AUDIO,
+        )
+        app.controller.queue.load([station])
+        app.controller._status = PlaybackStatus.PLAYING
+        app.controller._audio_only = True
+        app.controller._current_has_video = False
+        app.controller._notify()
+        app.update_idletasks()
+        app.update()
+
+        view = app.video_view
+        stage_w, stage_h = app._stage_cover_size()
+        assert view._logo_image is not None
+        assert (view._logo_image.width(), view._logo_image.height()) == (stage_w, stage_h)
+        # The native (never-enlarged) renderer was used, not cover_photo.
+        keys = list(app.logos._photos)
+        assert any(key[0] == "native" and key[1] == str(favicon) for key in keys)
+        assert not any(key[0] == "cover" and key[1] == str(favicon) for key in keys)
+    finally:
+        app._on_close()
+        gc.unfreeze()

@@ -73,6 +73,15 @@ def kind_for_uri(uri: str) -> MediaKind:
     return kind_for_suffix(suffix)
 
 
+def is_radio_stream(item: "MediaItem | None") -> bool:
+    """True for internet-radio audio streams (including Radio Browser stations).
+
+    Their station logos are favicons, so they are displayed at their native
+    resolution instead of being scaled up to fill the player stage.
+    """
+    return item is not None and item.kind is MediaKind.AUDIO and item.is_stream
+
+
 @dataclass(frozen=True, slots=True)
 class MediaItem:
     """One playable thing: a local file or a stream URL.

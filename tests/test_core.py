@@ -5,6 +5,7 @@ from aurorax.core.models import (
     MediaItem,
     MediaKind,
     ResolvedStream,
+    is_radio_stream,
     is_resumable,
     is_stream_uri,
     kind_for_suffix,
@@ -130,6 +131,19 @@ def test_is_resumable_excludes_live_tv_and_radio():
     assert is_resumable(iptv, 3600) is False
     assert is_resumable(radio, 3600) is False
     assert is_resumable(youtube, 900) is True
+
+
+def test_is_radio_stream_matches_audio_streams_only():
+    station = MediaItem.from_uri(
+        "https://ice1.somafm.com/groovesalad-128-mp3", "Groove Salad",
+        logo="https://example.com/favicon.png", kind=MediaKind.AUDIO,
+    )
+    local_audio = MediaItem.from_path("/music/song.mp3", "Song")
+    tv = MediaItem.from_uri("https://tv.example/live.m3u8", "CNN")
+    assert is_radio_stream(station) is True
+    assert is_radio_stream(local_audio) is False
+    assert is_radio_stream(tv) is False
+    assert is_radio_stream(None) is False
 
 
 def test_natural_key_orders_numbers_numerically():

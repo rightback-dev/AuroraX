@@ -315,3 +315,77 @@ def test_stage_cover_fits_whole_widescreen_image_with_black_bars(
     assert full.getpixel((319, 90))[2] > 180
     assert full.getpixel((80, 0))[0] > 180  # top row is artwork, not a black bar
     assert full.getpixel((240, 0))[2] > 180
+
+
+def test_native_photo_never_enlarges_small_radio_favicons(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from aurorax.core.models import MediaItem, MediaKind
+
+    class FakePhoto:
+        def __init__(self, image):
+            self.image = image
+
+        def width(self):
+            return self.image.width
+
+        def height(self):
+            return self.image.height
+
+    monkeypatch.setattr(
+        "aurorax.services.logos.ImageTk.PhotoImage",
+        lambda image: FakePhoto(image),
+    )
+    service, _tasks = _service(tmp_path, monkeypatch)
+    favicon = tmp_path / "station.png"
+    Image.new("RGBA", (48, 48), (220, 60, 60, 255)).save(favicon)
+    item = MediaItem.from_uri(
+        "https://radio.example/live", "Station", logo=str(favicon),
+        kind=MediaKind.AUDIO,
+    )
+
+    # The stage is 520x448, but the 48x48 favicon stays at its native pixels,
+    # centred on a black backdrop instead of being blown up and blurred.
+    photo = service.native_photo(item, 520, 448, radius=12)
+    assert (photo.width(), photo.height()) == (520, 448)
+    image = photo.image
+    assert image.getpixel((0, 0))[3] == 0  # rounded stage corner
+    assert image.getpixel((10, 224)) == (0, 0, 0, 255)
+    assert image.getpixel((235, 224)) == (0, 0, 0, 255)
+    assert image.getpixel((236, 200)) == (220, 60, 60, 255)
+    assert image.getpixel((260, 224)) == (220, 60, 60, 255)
+    assert image.getpixel((283, 247)) == (220, 60, 60, 255)
+    assert image.getpixel((284, 248)) == (0, 0, 0, 255)
+
+    # Cover rendering, by contrast, scales the same favicon up to fill the stage.
+    cover = service.cover_photo(item, 520, 448)
+    assert cover.image.getpixel((284, 248)) == (220, 60, 60, 255)
+
+
+def test_native_photo_shrinks_oversized_artwork_without_enlarging(
+    tmp_path, monkeypatch,
+):
+    from PIL import Image
+
+    class FakePhoto:
+        def __init__(self, image):
+            self.image = image
+
+        def width(self):
+            return self.image.width
+
+        def height(self):
+            return self.image.height
+
+    monkeypatch.setattr(
+        "aurorax.services.logos.ImageTk.PhotoImage",
+        lambda image: FakePhoto(image),
+    )
+    service, _tasks = _service(tmp_path, monkeypatch)
+    big = tmp_path / "big.png"
+    Image.new("RGBA", (800, 800), (40, 160, 220, 255)).save(big)
+
+    photo = service._native_from_file(big, 300, 200)
+    assert (photo.width(), photo.height()) == (300, 200)
+    assert photo.image.getpixel((150, 100)) == (40, 160, 220, 255)
+    assert photo.image.getpixel((0, 100)) == (0, 0, 0, 255)

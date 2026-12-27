@@ -19,7 +19,7 @@ from PIL import Image, ImageTk
 
 from aurorax import config
 from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS
-from aurorax.core.models import MediaItem, PlaybackStatus, is_stream_uri
+from aurorax.core.models import MediaItem, PlaybackStatus, is_radio_stream, is_stream_uri
 from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
 from aurorax.services.audio_convert import (
     AudioConversionError,
@@ -1020,7 +1020,13 @@ class App(ctk.CTk):
             if show_art:
                 logo_image = None
             elif has_cover:
-                logo_image = self.logos.cover_photo(
+                # Radio station logos are small favicons: show them at their
+                # native resolution rather than upscaling them to the stage.
+                render = (
+                    self.logos.native_photo if is_radio_stream(current)
+                    else self.logos.cover_photo
+                )
+                logo_image = render(
                     current, cover_w, cover_h, self._stage_cover_radius(),
                     lambda _p: self._refresh_video(),
                     placeholder_size=art_size,

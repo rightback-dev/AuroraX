@@ -137,7 +137,12 @@ fullscreen=False, mini=False)` returns the live stage rectangle (with 520×448,
 through `_cover_from_file()` as a centred whole image on a black canvas with
 letterbox/pillarbox bars where aspect ratios differ and a rounded-corner alpha
 mask. Anything that is not 16:9 is fully visible, and a matching 16:9
-thumbnail fills a 16:9 full screen just like video. `App` selects
+thumbnail fills a 16:9 full screen just like video. Radio station favicons
+(`core.models.is_radio_stream()`) are the exception: `App._refresh_video()`
+uses `LogoService.native_photo()` / `_native_from_file()` for them, so a small
+favicon is centred at its native pixel size on the black stage rather than
+being enlarged and blurred (images larger than the stage are only shrunk).
+`App` selects
 those sizes in `_audio_art_size()` / `_stage_cover_size()`, `_refresh_video()`
 calls `VideoView.show_logo(..., fill=...)` and reloads on resize (debounced via
 `_apply_stage_art_size()`) and mode changes; `LogoService` fetches remote
