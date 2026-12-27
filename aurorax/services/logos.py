@@ -132,12 +132,13 @@ class LogoService:
         self, item: MediaItem, width: int, height: int, radius: int = 0,
         on_ready=None, *, placeholder_size: int = 120,
     ) -> ImageTk.PhotoImage:
-        """Fill/crop ``item``'s artwork to the stage rectangle.
+        """Fit ``item``'s artwork inside the stage rectangle.
 
         Unlike :meth:`photo` (transparent square tiles for list rows/headers),
-        a real player cover fills the whole stage, cropped to the stage aspect
-        ratio and masked to ``radius`` rounded corners. Until a remote image is
-        cached a small square placeholder is returned.
+        a real player cover shows the whole image, scaled to fit inside the
+        stage and centred on a black backdrop (letterboxed/pillarboxed like
+        video playback) with ``radius`` rounded corners. Until a remote image
+        is cached a small square placeholder is returned.
         """
         try:
             width, height, radius = int(width), int(height), int(radius)
@@ -295,7 +296,7 @@ class LogoService:
     def _cover_from_file(
         self, path: Path, width: int, height: int, radius: int = 0,
     ) -> ImageTk.PhotoImage:
-        """Render a cover image cropped to fill ``width × height`` with rounded corners."""
+        """Render artwork fitted inside ``width × height`` with black bars."""
         key = ("cover", str(path), width, height, radius)
         cached = self._photos.get(key)
         if cached is not None:
@@ -306,24 +307,26 @@ class LogoService:
                 image = raw.convert("RGBA")
         except OSError:
             return self._placeholder(path.stem, min(120, width, height))
-        # Scale to cover the rectangle, then centre-crop the overflow.
-        scale = max(width / max(1, image.width), height / max(1, image.height))
-        resized_w = max(width, int(round(image.width * scale)))
-        resized_h = max(height, int(round(image.height * scale)))
+        # Scale to fit completely inside the stage, then centre the whole
+        # image on a black backdrop so nothing is cropped off.
+        scale = min(width / max(1, image.width), height / max(1, image.height))
+        resized_w = max(1, min(width, int(round(image.width * scale))))
+        resized_h = max(1, min(height, int(round(image.height * scale))))
         resized = image.resize((resized_w, resized_h), _LANCZOS)
-        left = (resized_w - width) // 2
-        top = (resized_h - height) // 2
-        cover = resized.crop((left, top, left + width, top + height))
+        stage = Image.new("RGBA", (width, height), (0, 0, 0, 255))
+        left = (width - resized_w) // 2
+        top = (height - resized_h) // 2
+        stage.alpha_composite(resized, (left, top))
         if radius > 0:
             radius = min(radius, width // 2, height // 2)
             mask = Image.new("L", (width, height), 0)
             ImageDraw.Draw(mask).rounded_rectangle(
                 [0, 0, width - 1, height - 1], radius=radius, fill=255,
             )
-            cover.putalpha(
-                ImageChops.multiply(cover.getchannel("A"), mask)
+            stage.putalpha(
+                ImageChops.multiply(stage.getchannel("A"), mask)
             )
-        photo = ImageTk.PhotoImage(cover)
+        photo = ImageTk.PhotoImage(stage)
         self._store_photo(key, photo)
         return photo
 

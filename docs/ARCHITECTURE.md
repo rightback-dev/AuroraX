@@ -130,15 +130,18 @@ Stop, queue exhaustion and playback errors reset the override, which is a
 session-only state and is never written to settings. Audio-mode fallback
 artwork (the animated `music.gif` frames and no-cover placeholder tile) keeps a
 small fixed size via `video_view.art_size_for_stage()` — 120 px in normal and
-full-screen modes, 90 px in mini mode. Real cover artwork instead fills and
-crops the whole stage: `video_view.cover_size_for_stage(width, height, *,
+full-screen modes, 90 px in mini mode. Real cover artwork instead fits inside
+the whole stage: `video_view.cover_size_for_stage(width, height, *,
 fullscreen=False, mini=False)` returns the live stage rectangle (with 520×448,
 340×230 and 1280×720 fallbacks), and `LogoService.cover_photo()` renders it
-through `_cover_from_file()` with a rounded-corner alpha mask. `App` selects
+through `_cover_from_file()` as a centred whole image on a black canvas with
+letterbox/pillarbox bars where aspect ratios differ and a rounded-corner alpha
+mask. Anything that is not 16:9 is fully visible, and a matching 16:9
+thumbnail fills a 16:9 full screen just like video. `App` selects
 those sizes in `_audio_art_size()` / `_stage_cover_size()`, `_refresh_video()`
 calls `VideoView.show_logo(..., fill=...)` and reloads on resize (debounced via
-`_apply_stage_art_size()`) and mode changes; `LogoService` caches 1024 px logo
-sources under the versioned `v2` cache key so enlarged covers stay sharp while
+`_apply_stage_art_size()`) and mode changes; `LogoService` caches 1280 px logo
+sources under the versioned `v3` cache key so enlarged covers stay sharp while
 shared cache images are never mutated in place. Square list/header icons keep
 using `_from_file()` / `photo()`.
 

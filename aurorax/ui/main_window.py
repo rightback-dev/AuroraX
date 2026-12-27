@@ -976,7 +976,7 @@ class App(ctk.CTk):
         )
 
     def _stage_cover_size(self) -> tuple[int, int]:
-        """Stage pixel size that real cover artwork fills and crops to."""
+        """Stage pixel size that real cover artwork is fitted inside."""
         view = getattr(self, "video_view", None)
         width = height = 0
         if view is not None:

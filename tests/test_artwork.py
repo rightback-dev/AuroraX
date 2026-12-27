@@ -1,4 +1,4 @@
-"""Player-stage artwork sizing: fixed small placeholders/GIFs, cover fills stage."""
+"""Player-stage artwork sizing: fixed small placeholders/GIFs, cover fits stage."""
 from aurorax.ui.video_view import (
     ART_SIZE_MINI,
     ART_SIZE_NORMAL,
@@ -15,7 +15,7 @@ def test_art_size_is_fixed_small_for_placeholder_and_gif():
         assert art_size_for_stage(width, height, mini=True) == 90
 
 
-def test_cover_size_fills_the_actual_stage_rectangle():
+def test_cover_size_matches_the_actual_stage_rectangle():
     assert cover_size_for_stage(520, 448) == (520, 448)
     assert cover_size_for_stage(340, 178, mini=True) == (340, 178)
     assert cover_size_for_stage(1280, 1024, fullscreen=True) == (1280, 1024)

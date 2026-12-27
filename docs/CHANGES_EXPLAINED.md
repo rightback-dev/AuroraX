@@ -1401,15 +1401,19 @@ open and re-centre it. The chosen size is saved in `settings.json`
 closing, so the next launch opens the mini player at the same size while the
 normal window keeps its own separate geometry.
 
-### 11.18 Cover artwork fills the stage; placeholders stay small
+### 11.18 Cover artwork fits the stage; placeholders stay small
 
-Real cover artwork (a radio/channel logo, local cover or YouTube thumbnail) now
-fills and crops the whole player stage with rounded corners in normal, mini and
-full-screen modes, instead of sitting as a small square in the middle. Images
+Real cover artwork (a radio/channel logo, local cover or YouTube thumbnail) is
+now fitted inside the whole player stage with rounded corners in normal, mini
+and full-screen modes, instead of sitting as a small square in the middle.
+Aspect ratios are preserved like video playback: 16:9 thumbnails fill a 16:9
+full screen and sit centred with black letterbox/pillarbox bars wherever the
+normal or mini stage has a different shape, so the entire image stays visible
+instead of being cropped. Images
 fetched from the internet are cached at up to 1280 px (under the `v3` cache
 version), and YouTube thumbnails request the sharpest available size first
 (`maxresdefault` → `hq720` → `sddefault` → `hqdefault`) so scaled covers stay
-clear. The source cache file stays untouched while covers are cropped to the
+clear. The source cache file stays untouched while covers are fitted to the
 live stage size. The animated music GIF and no-cover placeholder keep their
 small, fixed pre-11.18 sizing — 120 px in normal/full-screen mode and 90 px in
 mini mode — so text and animation never become oversized.
@@ -1437,7 +1441,7 @@ You can now turn videos into audio files without touching the source videos:
   a source video frame (via ffmpeg, read-only), an existing local logo, or the
   fetched YouTube thumbnail. It appears in the conversion progress row and
   stays with the converted audio in Downloads, other lists and the player
-  (cover fills the stage); renaming/deleting the download moves/drops the
+  (cover fitted inside the stage); renaming/deleting the download moves/drops the
   cached artwork, and the source video is never modified.
 - **Progress and errors:** conversion runs in the background, appears in the
   header and Downloads progress rows (with thumbnail and pause/resume/cancel

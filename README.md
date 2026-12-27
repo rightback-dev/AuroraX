@@ -51,9 +51,10 @@ playing and the current song title in the header.*
   full-screen controls or the mini player to hide video while audio keeps
   playing; the choice stays sticky across the queue until Stop. Audio playback
   shows small fixed animated artwork or a placeholder (120 px normal, 90 px
-  mini), while real cover artwork fills and crops the player stage with rounded
-  corners in normal, mini and full-screen modes, rendered from high-resolution
-  cached sources so it stays sharp
+  mini), while real cover artwork is fitted inside the player stage with black
+  letterbox/pillarbox bars and rounded corners in normal, mini and full-screen
+  modes, keeping the whole image visible from high-resolution cached sources so
+  it stays sharp
 - **Convert videos to audio**: right-click a local video in any list (Playlist,
   Folder, Recent, Favorites, Downloads, Watch Later), the currently playing
   video on the player stage, or a YouTube result → *Convert to audio…*. The

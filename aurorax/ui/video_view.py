@@ -30,16 +30,17 @@ def art_size_for_stage(width: int = 0, height: int = 0, *,
                        fullscreen: bool = False, mini: bool = False) -> int:
     """Fixed display size for the no-cover placeholder and animated music GIF.
 
-    Real cover artwork fills the player stage instead (see ``cover_size_for_stage``);
-    the placeholder and GIF intentionally stay small and constant like earlier
-    versions — 120 px in a normal/fullscreen window and 90 px in mini mode.
+    Real cover artwork is fitted inside the player stage instead (see
+    ``cover_size_for_stage``); the placeholder and GIF intentionally stay small
+    and constant like earlier versions — 120 px in a normal/fullscreen window
+    and 90 px in mini mode.
     """
     return ART_SIZE_MINI if mini else ART_SIZE_NORMAL
 
 
 def cover_size_for_stage(width: int, height: int, *, fullscreen: bool = False,
                          mini: bool = False) -> tuple[int, int]:
-    """Pixel size of cover artwork that fills/crops the whole stage."""
+    """Canvas size for cover artwork fitted inside the stage."""
     try:
         width, height = int(width), int(height)
     except (TypeError, ValueError):
@@ -362,8 +363,9 @@ class VideoView(ctk.CTkFrame):
         """Show a channel logo or cover artwork in the picture area.
 
         ``fill=True`` stretches the widget over the whole stage so a
-        stage-sized cropped cover image fills the player; the default centres
-        small square logos/placeholders in the stage.
+        stage-sized cover canvas (artwork plus its black letterbox/pillarbox
+        bars) fills the player; the default centres small square
+        logos/placeholders in the stage.
         """
         if image is None:
             self._logo_image = None

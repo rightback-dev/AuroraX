@@ -3920,7 +3920,7 @@ def test_settings_mini_size_controls_and_live_apply(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
-def test_stage_cover_artwork_fills_and_crops_in_all_player_modes(tmp_path, monkeypatch):
+def test_stage_cover_artwork_fits_inside_all_player_modes(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")
     pytest.importorskip("customtkinter")
@@ -3989,7 +3989,7 @@ def test_stage_cover_artwork_fills_and_crops_in_all_player_modes(tmp_path, monke
         assert cover.read_bytes() == cover_bytes
 
         # A cached 1024 px remote source is reused intact (not modified) and
-        # cropped to fill the stage instead of being downsampled into a square.
+        # fitted into the stage instead of being downsampled into a square.
         url = "https://example.com/art/hi-res-cover.png"
         cached = app.logos._path_for(url)
         cached.parent.mkdir(parents=True, exist_ok=True)
@@ -4027,7 +4027,7 @@ def test_stage_cover_artwork_fills_and_crops_in_all_player_modes(tmp_path, monke
         assert view._logo_image.height() == mini_h
 
         # Dragging the mini player larger (still within 800x560) grows the
-        # cover to fill the new stage.
+        # fitted cover canvas to match the new stage.
         app.geometry("760x520+60+60")
         assert pump_until(
             lambda: view._logo_image is not None

@@ -213,7 +213,7 @@ def test_logo_download_falls_back_to_high_res_youtube_thumbnail(
         assert image.size == (640, 480)
 
 
-def test_cached_converted_audio_artwork_and_stage_cover_crop(tmp_path, monkeypatch):
+def test_cached_converted_audio_artwork_and_stage_cover_fit(tmp_path, monkeypatch):
     import io
 
     from PIL import Image
@@ -259,13 +259,59 @@ def test_cached_converted_audio_artwork_and_stage_cover_crop(tmp_path, monkeypat
     thumb = service.photo(item, 24)
     assert (thumb.width(), thumb.height()) == (24, 24)
 
-    # Cover artwork fills/crops the exact stage rectangle and applies rounded
-    # clipping; the cached thumbnail remains untouched.
+    # Square artwork fits inside the stage without cropping: black side bars
+    # fill the remaining space and rounded clipping applies to the stage.
     cover = service.cover_photo(item, 240, 120, radius=20)
     assert (cover.width(), cover.height()) == (240, 120)
     image = cover.image
     assert image.size == (240, 120)
     assert image.getpixel((0, 0))[3] == 0
     assert image.getpixel((239, 119))[3] == 0
+    assert image.getpixel((10, 60)) == (0, 0, 0, 255)
+    assert image.getpixel((229, 60)) == (0, 0, 0, 255)
     assert image.getpixel((120, 60)) == (190, 64, 42, 255)
     assert stored.read_bytes() == stored_bytes
+
+
+def test_stage_cover_fits_whole_widescreen_image_with_black_bars(
+    tmp_path, monkeypatch,
+):
+    from PIL import Image
+
+    class FakePhoto:
+        def __init__(self, image):
+            self.image = image
+
+        def width(self):
+            return self.image.width
+
+        def height(self):
+            return self.image.height
+
+    monkeypatch.setattr(
+        "aurorax.services.logos.ImageTk.PhotoImage",
+        lambda image: FakePhoto(image),
+    )
+    service, _tasks = _service(tmp_path, monkeypatch)
+    wide = tmp_path / "wide.png"
+    image = Image.new("RGBA", (1280, 720), (0, 0, 0, 255))
+    image.paste((220, 40, 40, 255), (0, 0, 640, 720))
+    image.paste((40, 80, 220, 255), (640, 0, 1280, 720))
+    image.save(wide)
+
+    # A normal-mode stage is taller than 16:9: the whole thumbnail is shown
+    # edge-to-edge horizontally, centred with black bars above and below.
+    normal = service._cover_from_file(wide, 520, 448).image
+    assert normal.size == (520, 448)
+    assert normal.getpixel((260, 0)) == (0, 0, 0, 255)
+    assert normal.getpixel((260, 447)) == (0, 0, 0, 255)
+    assert normal.getpixel((0, 224))[0] > 180  # left edge still visible
+    assert normal.getpixel((519, 224))[2] > 180  # right edge still visible
+
+    # A 16:9 full-screen stage matches the thumbnail, so no bars remain.
+    full = service._cover_from_file(wide, 320, 180, radius=0).image
+    assert full.size == (320, 180)
+    assert full.getpixel((0, 90))[0] > 180
+    assert full.getpixel((319, 90))[2] > 180
+    assert full.getpixel((80, 0))[0] > 180  # top row is artwork, not a black bar
+    assert full.getpixel((240, 0))[2] > 180
