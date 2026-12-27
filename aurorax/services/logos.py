@@ -20,6 +20,7 @@ from aurorax import config
 from aurorax.core.models import MediaItem
 from aurorax.services.audio_convert import local_path_from_uri
 from aurorax.services.thumbnails import cached_thumbnail
+from aurorax.services.ytdlp import thumbnail_url_candidates
 
 log = logging.getLogger(__name__)
 
@@ -44,9 +45,9 @@ class LogoService:
     # whole folder is capped, least-recently-used first.
     cache_max_age_days = 60
     cache_max_bytes = 150 * 1024 * 1024
-    cache_image_size = 1024  # keep high-res sources for fullscreen/Mini artwork
+    cache_image_size = 1280  # keep high-res sources for fullscreen/Mini artwork
     cache_download_bytes = 8 * 1024 * 1024
-    cache_version = "v2"  # bust old 160 px thumbnails from earlier versions
+    cache_version = "v3"  # bust old low-res thumbnails from earlier versions
     _prune_grace_seconds = 300  # don't unlink a file a download may still write
 
     def __init__(self, tasks) -> None:
@@ -249,19 +250,29 @@ class LogoService:
         path = self._path_for(url)
         if path.is_file():
             return path
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "AuroraX-Player/1.1"})
-            with urllib.request.urlopen(request, timeout=8) as response:
-                data = response.read(self.cache_download_bytes)
-            with Image.open(io.BytesIO(data)) as raw:
-                image = raw.convert("RGBA")
-                cap = max(64, int(self.cache_image_size))
-                image.thumbnail((cap, cap), _LANCZOS)
-                image.save(path, format="PNG")
-            return path
-        except Exception as exc:  # noqa: BLE001 - a dead logo must never break playback
-            log.debug("Could not fetch logo %s: %s", url, exc)
-            return None
+        candidates = thumbnail_url_candidates(url)
+        youtube_thumbnail = len(candidates) > 1
+        cap = max(64, int(self.cache_image_size))
+        for candidate in candidates:
+            try:
+                request = urllib.request.Request(
+                    candidate, headers={"User-Agent": "AuroraX-Player/1.1"},
+                )
+                with urllib.request.urlopen(request, timeout=8) as response:
+                    data = response.read(self.cache_download_bytes)
+                with Image.open(io.BytesIO(data)) as raw:
+                    if youtube_thumbnail and (
+                        raw.width < 320 or raw.height < 180
+                    ):
+                        log.debug("ignoring low-resolution thumbnail %s", candidate)
+                        continue
+                    image = raw.convert("RGBA")
+                    image.thumbnail((cap, cap), _LANCZOS)
+                    image.save(path, format="PNG")
+                return path
+            except Exception as exc:  # noqa: BLE001 - a dead logo must never break playback
+                log.debug("Could not fetch logo %s: %s", candidate, exc)
+        return None
 
     def _from_file(self, path: Path, size: int) -> ImageTk.PhotoImage:
         key = (str(path), size)

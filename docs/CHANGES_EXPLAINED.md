@@ -1406,9 +1406,11 @@ normal window keeps its own separate geometry.
 Real cover artwork (a radio/channel logo, local cover or YouTube thumbnail) now
 fills and crops the whole player stage with rounded corners in normal, mini and
 full-screen modes, instead of sitting as a small square in the middle. Images
-fetched from the internet are cached at up to 1024 px (under the `v2` cache
-version) and the source cache file stays untouched while covers are cropped to
-the live stage size. The animated music GIF and no-cover placeholder keep their
+fetched from the internet are cached at up to 1280 px (under the `v3` cache
+version), and YouTube thumbnails request the sharpest available size first
+(`maxresdefault` → `hq720` → `sddefault` → `hqdefault`) so scaled covers stay
+clear. The source cache file stays untouched while covers are cropped to the
+live stage size. The animated music GIF and no-cover placeholder keep their
 small, fixed pre-11.18 sizing — 120 px in normal/full-screen mode and 90 px in
 mini mode — so text and animation never become oversized.
 

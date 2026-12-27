@@ -9,6 +9,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -266,24 +267,59 @@ def _video_url(entry: dict) -> str | None:
     return None
 
 
-def _thumbnail_url(entry: dict) -> str | None:
-    """A small, stable thumbnail for list rows and the now-playing card."""
-    video_id = entry.get("id")
-    if isinstance(video_id, str) and video_id.strip():
-        return f"https://i.ytimg.com/vi/{quote(video_id.strip(), safe='')}/mqdefault.jpg"
-    thumbnails = entry.get("thumbnails")
-    if isinstance(thumbnails, list):
-        for thumb in reversed(thumbnails):
-            if isinstance(thumb, dict):
-                url = thumb.get("url")
-                if isinstance(url, str) and url.startswith(("http://", "https://")):
-                    return url
-    return None
+_YOUTUBE_THUMBNAIL_VARIANTS = (
+    "maxresdefault",
+    "hq720",
+    "sddefault",
+    "hqdefault",
+    "mqdefault",
+)
+_YOUTUBE_THUMBNAIL_URL_RE = re.compile(
+    r"^(https?://(?:i\d?\.ytimg\.com|img\.youtube\.com)/vi/)([^/]+)/"
+    r"(?:maxresdefault|hq720|sddefault|hqdefault|mqdefault)\.jpg$"
+)
 
 
-def _playlist_thumbnail_url(entry: dict) -> str | None:
-    """Thumbnail URL for a playlist search result (never its playlist ID)."""
-    thumbnails = entry.get("thumbnails")
+def youtube_thumbnail_url(
+    video_id: str, variant: str = _YOUTUBE_THUMBNAIL_VARIANTS[0],
+) -> str | None:
+    """High-resolution YouTube thumbnail URL for an 11-character video id."""
+    video_id = (video_id or "").strip()
+    if not video_id:
+        return None
+    return (
+        f"https://i.ytimg.com/vi/{quote(video_id, safe='')}/{variant}.jpg"
+    )
+
+
+def youtube_thumbnail_urls(video_id: str) -> list[str]:
+    """Thumbnail candidates ordered from highest to lowest resolution."""
+    urls = []
+    for variant in _YOUTUBE_THUMBNAIL_VARIANTS:
+        url = youtube_thumbnail_url(video_id, variant)
+        if url:
+            urls.append(url)
+    return urls
+
+
+def thumbnail_url_candidates(url: str) -> list[str]:
+    """Return high-resolution fallbacks for a YouTube thumbnail URL.
+
+    Non-YouTube URLs simply return themselves. For YouTube's standard
+    ``/vi/<id>/<variant>.jpg`` URLs the highest-resolution variants are tried
+    first so upgraded thumbnails stay sharp when scaled to player covers.
+    """
+    text = str(url or "").strip()
+    if not text:
+        return []
+    match = _YOUTUBE_THUMBNAIL_URL_RE.match(text)
+    if not match:
+        return [text]
+    prefix = f"{match.group(1)}{match.group(2)}/"
+    return [f"{prefix}{variant}.jpg" for variant in _YOUTUBE_THUMBNAIL_VARIANTS]
+
+
+def _best_thumbnail_from_list(thumbnails) -> str | None:
     if not isinstance(thumbnails, list):
         return None
     candidates: list[tuple[int, str]] = []
@@ -297,10 +333,20 @@ def _playlist_thumbnail_url(entry: dict) -> str | None:
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0])
-    for width, url in candidates:
-        if width >= 240:
-            return url
-    return candidates[-1][1]
+    return thumbnail_url_candidates(candidates[-1][1])[0]
+
+
+def _thumbnail_url(entry: dict) -> str | None:
+    """A stable, high-resolution thumbnail for rows and the now-playing card."""
+    video_id = entry.get("id")
+    if isinstance(video_id, str) and video_id.strip():
+        return youtube_thumbnail_url(video_id)
+    return _best_thumbnail_from_list(entry.get("thumbnails"))
+
+
+def _playlist_thumbnail_url(entry: dict) -> str | None:
+    """Thumbnail URL for a playlist search result (never its playlist ID)."""
+    return _best_thumbnail_from_list(entry.get("thumbnails"))
 
 
 def _playlist_uri_from_entry(entry: dict) -> str | None:

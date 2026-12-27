@@ -97,6 +97,11 @@ from aurorax.ui.window_shape import install_x_error_guard
 
 log = logging.getLogger(__name__)
 
+try:
+    _LANCZOS = Image.Resampling.LANCZOS
+except AttributeError:  # Pillow 9.0
+    _LANCZOS = Image.LANCZOS
+
 _PUMP_MS = 100
 _SYSTEM_THEME_POLL_MS = 15_000  # check OS theme a few times a minute
 
@@ -1593,12 +1598,16 @@ class App(ctk.CTk):
 
     # -------------------------------------------------------------- downloads
     def _make_thumbnail(self, data: bytes, size: tuple[int, int]):
-        """Turn JPEG/PNG bytes into a HiDPI-friendly CTkImage."""
-        import customtkinter as ctk
-
+        """Turn JPEG/PNG bytes into a sharp, HiDPI-friendly CTkImage."""
         try:
-            pil = Image.open(io.BytesIO(data)).convert("RGB").resize(size)
-            return ctk.CTkImage(light_image=pil, dark_image=pil, size=size)
+            with Image.open(io.BytesIO(data)) as raw:
+                image = raw.convert("RGB")
+            # Keep up to 3x the display size as source so CustomTkinter can
+            # downscale for HiDPI scaling instead of enlarging a tiny bitmap.
+            limit = (max(1, int(size[0]) * 3), max(1, int(size[1]) * 3))
+            if image.width > limit[0] or image.height > limit[1]:
+                image = image.resize(limit, _LANCZOS)
+            return ctk.CTkImage(light_image=image, dark_image=image, size=size)
         except Exception:  # noqa: BLE001 - decorative thumbnail only
             return None
 

@@ -1723,7 +1723,7 @@ def test_download_from_context_menu_and_downloads_panel(tmp_path, monkeypatch):
         ]
         assert (
             downloads.list_view.items[0].logo
-            == "https://i.ytimg.com/vi/abc12345678/mqdefault.jpg"
+            == "https://i.ytimg.com/vi/abc12345678/maxresdefault.jpg"
         )
         assert not app._download_jobs  # progress row cleared on completion
 

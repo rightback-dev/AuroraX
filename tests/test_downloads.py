@@ -293,10 +293,18 @@ def test_video_id_and_thumbnail_url_from_filename():
     assert video_id_from_filename(name) == "9IymXcXl4fk"
     assert (
         thumbnail_url_for_filename(name)
-        == "https://i.ytimg.com/vi/9IymXcXl4fk/mqdefault.jpg"
+        == "https://i.ytimg.com/vi/9IymXcXl4fk/maxresdefault.jpg"
     )
     assert video_id_from_filename("local video [not-an-id].mp4") == ""
     assert thumbnail_url_for_filename("local video.mp4") is None
+
+
+def _image_bytes(size, image_format="PNG"):
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", size, (20, 120, 210)).save(buffer, format=image_format)
+    return buffer.getvalue()
 
 
 def test_video_id_and_thumbnail_fetch(monkeypatch):
@@ -306,9 +314,11 @@ def test_video_id_and_thumbnail_fetch(monkeypatch):
     assert video_id_from_uri("https://www.youtube.com/watch?v=abc12345678") == "abc12345678"
     assert video_id_from_uri("/local/video.mp4") == ""
 
+    image = _image_bytes((1280, 720), "JPEG")
+
     class FakeResponse:
         def read(self, _n):
-            return b"jpeg-bytes"
+            return image
 
         def __enter__(self):
             return self
@@ -320,8 +330,51 @@ def test_video_id_and_thumbnail_fetch(monkeypatch):
         "aurorax.services.downloads.urllib.request.urlopen",
         lambda *_a, **_kw: FakeResponse(),
     )
-    assert fetch_thumbnail("https://youtu.be/abc12345678") == b"jpeg-bytes"
+    assert fetch_thumbnail("https://youtu.be/abc12345678") == image
     assert fetch_thumbnail("/local/video.mp4") is None
+
+
+def test_thumbnail_fetch_falls_back_from_missing_or_placeholder_images(monkeypatch):
+    from urllib.error import HTTPError
+
+    from aurorax.services.downloads import fetch_thumbnail
+
+    requests = []
+    low_placeholder = _image_bytes((120, 90))
+    good = _image_bytes((640, 480))
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        requests.append(url)
+        if url.endswith("maxresdefault.jpg"):
+            raise HTTPError(url, 404, "Not Found", {}, None)
+
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def read(self, _n):
+                return self.payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        if url.endswith("hq720.jpg"):
+            return Response(low_placeholder)
+        if url.endswith("sddefault.jpg"):
+            return Response(good)
+        raise AssertionError(f"unexpected request {url}")
+
+    monkeypatch.setattr(
+        "aurorax.services.downloads.urllib.request.urlopen", fake_urlopen,
+    )
+    assert fetch_thumbnail("https://youtu.be/abc12345678") == good
+    assert [url.rsplit("/", 1)[-1] for url in requests] == [
+        "maxresdefault.jpg", "hq720.jpg", "sddefault.jpg",
+    ]
 
 
 def test_build_download_command_with_real_executable():

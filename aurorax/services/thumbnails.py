@@ -25,7 +25,7 @@ from aurorax import config
 log = logging.getLogger(__name__)
 
 _CACHE_SUBDIR = "thumbnails"
-_MAX_PX = 1024
+_MAX_PX = 1280
 _EXTRACT_TIMEOUT_S = 20.0
 _CREATIONFLAGS = (
     getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -156,7 +156,7 @@ def extract_video_thumbnail_bytes(
                 "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                 "-ss", "0", "-i", str(source_path),
                 "-map", "0:v:0", "-frames:v", "1",
-                "-vf", "scale='min(1024,iw)':-2",
+                "-vf", "scale='min(1280,iw)':-2",
                 str(frame),
             ]
             subprocess.run(

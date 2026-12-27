@@ -47,8 +47,8 @@ def test_thumbnail_cache_downscales_large_images(tmp_path, monkeypatch):
     )
     assert stored is not None
     with Image.open(stored) as image:
-        assert max(image.size) == 1024
-        assert image.size == (1024, 512)
+        assert max(image.size) == 1280
+        assert image.size == (1280, 640)
 
 
 def test_thumbnail_cache_rename_and_remove(tmp_path, monkeypatch):

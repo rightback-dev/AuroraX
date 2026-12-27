@@ -92,14 +92,14 @@ def test_logo_cache_uses_versioned_high_res_key(tmp_path, monkeypatch):
     old_path = service._dir / (
         hashlib.sha1(url.encode("utf-8")).hexdigest()[:20] + ".png"
     )
-    assert service.cache_image_size == 1024
+    assert service.cache_image_size == 1280
     assert service.cache_version
     assert path != old_path
     assert path.name.endswith(".png")
 
-    monkeypatch.setattr(service, "cache_version", "v3")
+    monkeypatch.setattr(service, "cache_version", "v4")
     assert service._path_for(url) != path
-    monkeypatch.setattr(service, "cache_version", "v2")
+    monkeypatch.setattr(service, "cache_version", "v3")
     monkeypatch.setattr(service, "cache_image_size", 512)
     assert service._path_for(url) != path
 
@@ -143,7 +143,7 @@ def test_logo_download_keeps_1024px_source_without_upscaling(
         "https://example.com/wide.png"
     )
     with Image.open(saved) as image:
-        assert image.size == (1024, 512)
+        assert image.size == (1280, 640)
     assert calls[0] == service.cache_download_bytes
 
     # Small logos stay at their native resolution rather than being enlarged.
@@ -155,6 +155,62 @@ def test_logo_download_keeps_1024px_source_without_upscaling(
     saved_small = service._download("https://example.com/small.png")
     with Image.open(saved_small) as image:
         assert image.size == (320, 180)
+
+
+def test_logo_download_falls_back_to_high_res_youtube_thumbnail(
+    tmp_path, monkeypatch,
+):
+    import io
+
+    from PIL import Image
+    from urllib.error import HTTPError
+
+    service, _tasks = _service(tmp_path, monkeypatch)
+    requests = []
+
+    def png_bytes(size):
+        buffer = io.BytesIO()
+        Image.new("RGBA", size, (80, 140, 210, 255)).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    class _Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, limit=-1):
+            return self.payload if limit < 0 else self.payload[:limit]
+
+    placeholder = png_bytes((120, 90))
+    fallback = png_bytes((640, 480))
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        requests.append(url)
+        if url.endswith("maxresdefault.jpg"):
+            raise HTTPError(url, 404, "Not Found", {}, None)
+        if url.endswith("hq720.jpg"):
+            return _Response(placeholder)
+        if url.endswith("sddefault.jpg"):
+            return _Response(fallback)
+        raise AssertionError(f"unexpected request {url}")
+
+    monkeypatch.setattr(
+        "aurorax.services.logos.urllib.request.urlopen", fake_urlopen,
+    )
+    url = "https://i.ytimg.com/vi/abc123/maxresdefault.jpg"
+    saved = service._download(url)
+    assert saved is not None and saved == service._path_for(url)
+    assert [item.rsplit("/", 1)[-1] for item in requests] == [
+        "maxresdefault.jpg", "hq720.jpg", "sddefault.jpg",
+    ]
+    with Image.open(saved) as image:
+        assert image.size == (640, 480)
 
 
 def test_cached_converted_audio_artwork_and_stage_cover_crop(tmp_path, monkeypatch):

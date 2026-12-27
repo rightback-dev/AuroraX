@@ -135,7 +135,7 @@ def test_search_youtube_filters_and_formats(monkeypatch):
     first = result.items[0]
     assert first.uri == "https://www.youtube.com/watch?v=abc123"
     assert first.group == "Channel A · 02:05"
-    assert first.logo == "https://i.ytimg.com/vi/abc123/mqdefault.jpg"
+    assert first.logo == "https://i.ytimg.com/vi/abc123/maxresdefault.jpg"
     assert first.kind is MediaKind.UNKNOWN
     second = result.items[1]
     assert second.group == "News · LIVE"
@@ -512,13 +512,36 @@ def test_search_youtube_playlists_parses_rows(monkeypatch):
     assert first.channel == "Soul Lo Fi"
     assert first.video_count == 54
     assert first.subtitle() == "Soul Lo Fi · 54 videos"
-    assert first.logo == "https://i.ytimg.com/vi/a/mqdefault.jpg"
+    assert first.logo == "https://i.ytimg.com/vi/a/maxresdefault.jpg"
     item = first.to_item()
     assert item.uri == first.uri
     assert item.logo == first.logo
     assert item.group == "Soul Lo Fi · 54 videos"
     assert second.video_count is None
     assert second.subtitle() == "Jazz Channel · Playlist"
+    assert second.logo == "https://i.ytimg.com/vi/b/maxresdefault.jpg"
+
+
+def test_thumbnail_url_candidates_prefer_highest_resolution():
+    from aurorax.services.ytdlp import (
+        thumbnail_url_candidates,
+        youtube_thumbnail_urls,
+    )
+
+    assert youtube_thumbnail_urls("abc123") == [
+        "https://i.ytimg.com/vi/abc123/maxresdefault.jpg",
+        "https://i.ytimg.com/vi/abc123/hq720.jpg",
+        "https://i.ytimg.com/vi/abc123/sddefault.jpg",
+        "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+        "https://i.ytimg.com/vi/abc123/mqdefault.jpg",
+    ]
+    # Existing cached mqdefault URLs from saved playlists upgrade automatically.
+    assert thumbnail_url_candidates(
+        "https://i.ytimg.com/vi/abc123/mqdefault.jpg"
+    )[0] == "https://i.ytimg.com/vi/abc123/maxresdefault.jpg"
+    assert thumbnail_url_candidates("https://example.com/logo.png") == [
+        "https://example.com/logo.png"
+    ]
 
 
 def test_search_youtube_playlists_fills_missing_counts(monkeypatch):

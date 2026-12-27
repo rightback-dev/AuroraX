@@ -5,6 +5,7 @@ slow download never blocks the UI thread.
 """
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
@@ -13,15 +14,20 @@ import signal
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable
+
+from PIL import Image
 
 from aurorax.config import MEDIA_EXTS
 from aurorax.services.ytdlp import (
     YOUTUBE_DOWNLOAD_CLIENTS,
     YtDlpError,
     normalize_youtube_quality,
+    youtube_thumbnail_url,
+    youtube_thumbnail_urls,
     youtube_ytdl_args,
     ytdlp_executable,
 )
@@ -72,9 +78,10 @@ _CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.star
 _NICE = None if os.name == "nt" else shutil.which("nice")
 _TIMEOUT_S = 900
 _THUMB_TIMEOUT_S = 4
+_THUMB_MAX_BYTES = 2 * 1024 * 1024
+_THUMB_MIN_SIZE = (320, 180)
 _PROGRESS_STEP = 2.0
 _FILENAME_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]")
-_THUMB_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
 _PARTIAL_ENDINGS = (".part", ".ytdl")
 _PARTIAL_FRAGMENT_RE = re.compile(r"\.part-frag\d+(?:\.part)?$", re.IGNORECASE)
 # ffmpeg post-processing writes ``Title [id].temp.mp4`` / ``.orig.mp4`` next
@@ -300,9 +307,8 @@ def video_id_from_uri(uri: str) -> str:
 
 
 def thumbnail_url_for_video_id(video_id: str) -> str | None:
-    """Stable YouTube thumbnail URL for an 11-character video id."""
-    video_id = (video_id or "").strip()
-    return _THUMB_URL.format(video_id=video_id) if video_id else None
+    """High-resolution YouTube thumbnail URL for an 11-character video id."""
+    return youtube_thumbnail_url(video_id)
 
 
 def video_id_from_filename(filename: str) -> str:
@@ -401,23 +407,39 @@ def safe_folder_name(title: str, fallback: str = "YouTube Playlist") -> str:
     return text or fallback
 
 
+def _usable_thumbnail(data: bytes) -> bool:
+    """Reject tiny placeholder images returned for missing HD thumbnails."""
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            width, height = image.size
+    except Exception:
+        return False
+    return width >= _THUMB_MIN_SIZE[0] and height >= _THUMB_MIN_SIZE[1]
+
+
 def fetch_thumbnail(uri: str) -> bytes | None:
-    """Fetch a small YouTube thumbnail (best-effort, short timeout)."""
+    """Fetch the sharpest available YouTube thumbnail (best-effort)."""
     video_id = video_id_from_uri(uri)
     if not video_id:
         return None
-    url = thumbnail_url_for_video_id(video_id)
-    if not url:
-        return None
-    try:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": "AuroraX-Player/1.1"},
-        )
-        with urllib.request.urlopen(request, timeout=_THUMB_TIMEOUT_S) as response:
-            return response.read(512_000)
-    except Exception as exc:  # noqa: BLE001 - decorative thumbnail only
-        log.debug("could not fetch thumbnail %s: %s", url, exc)
-        return None
+    for url in youtube_thumbnail_urls(video_id):
+        try:
+            request = urllib.request.Request(
+                url, headers={"User-Agent": "AuroraX-Player/1.1"},
+            )
+            with urllib.request.urlopen(request, timeout=_THUMB_TIMEOUT_S) as response:
+                data = response.read(_THUMB_MAX_BYTES)
+        except urllib.error.HTTPError as exc:
+            # maxresdefault/hq720 can 404 for older videos; try the next size.
+            log.debug("thumbnail %s unavailable: %s", url, exc)
+            continue
+        except Exception as exc:  # noqa: BLE001 - decorative thumbnail only
+            log.debug("could not fetch thumbnail %s: %s", url, exc)
+            return None
+        if data and _usable_thumbnail(data):
+            return data
+        log.debug("ignoring low-resolution thumbnail %s", url)
+    return None
 
 
 def download_format(quality: str, kind: str = "video") -> str:
