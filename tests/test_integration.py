@@ -3791,6 +3791,8 @@ def test_settings_mini_size_controls_and_live_apply(tmp_path, monkeypatch):
     monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
     import json
 
+    import customtkinter as ctk
+
     from aurorax.storage.settings import (
         MINI_MAX_HEIGHT,
         MINI_MAX_WIDTH,
@@ -3822,6 +3824,18 @@ def test_settings_mini_size_controls_and_live_apply(tmp_path, monkeypatch):
             "800×560 (maximum)", "Custom…",
         ]
         assert dlg._mini_size_var.get() == "340×230 (standard)"
+
+        def option_menus(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ctk.CTkOptionMenu):
+                    yield child
+                yield from option_menus(child)
+
+        mini_menu = next(
+            menu for menu in option_menus(dlg)
+            if "340×230 (standard)" in menu.cget("values")
+        )
+        assert int(mini_menu.cget("width")) >= 170
         assert (dlg._mini_width_var.get(), dlg._mini_height_var.get()) == (
             "340", "230",
         )

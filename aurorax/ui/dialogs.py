@@ -852,7 +852,7 @@ class SettingsDialog(_ModalDialog):
             f"Window size for the compact mini player ({MINI_MIN_WIDTH}×{MINI_MIN_HEIGHT}–"
             f"{MINI_MAX_WIDTH}×{MINI_MAX_HEIGHT}). Applies immediately while mini mode is open.",
             mini_labels, current_mini_label,
-            command=self._on_mini_size_choice,
+            width=176, command=self._on_mini_size_choice,
         )
         self._mini_preset_var = self._mini_size_var
 
