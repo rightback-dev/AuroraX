@@ -41,27 +41,31 @@ playing and the current song title in the header.*
   link, Download, Rename (in Downloads) and Remove
 - **Mini player** (**Mini** button or `Ctrl+Shift+M`): shrink AuroraX to a
   340×230 always-on-top window centered on the screen with a compact transport
-  bar, so you can keep watching while you work. Drag the window edges to resize
-  it within screen-aware minimum and maximum bounds; the chosen size is saved
-  and restored on the next launch, while exiting restores the previous normal
-  window geometry
+  bar, so you can keep watching while you work. Drag the window edges or pick a
+  size in **Settings → Mini player** (340×230 standard, 480×320, 640×420,
+  800×560 maximum, a custom size, or Restore standard) to resize within the
+  modest 340×230–800×560 bounds; changes apply live in mini mode, and the chosen
+  size is saved and restored on the next launch while exiting restores the
+  previous normal window geometry
 - **Audio-only mode**: toggle the headset button in the transport bar, the
   full-screen controls or the mini player to hide video while audio keeps
-  playing; the choice stays sticky across the queue until Stop, and audio
-  playback shows responsive animated artwork or a placeholder scaled to the
-  player stage — larger in full screen and mini mode and rendered from
-  high-resolution cached covers so it stays sharp
+  playing; the choice stays sticky across the queue until Stop. Audio playback
+  shows small fixed animated artwork or a placeholder (120 px normal, 90 px
+  mini), while real cover artwork fills and crops the player stage with rounded
+  corners in normal, mini and full-screen modes, rendered from high-resolution
+  cached sources so it stays sharp
 - **Convert videos to audio**: right-click a local video in any list (Playlist,
   Folder, Recent, Favorites, Downloads, Watch Later), the currently playing
-  video on the player stage, or a YouTube result → *Convert to audio…* (or
-  choose local files with *Choose video file to convert…*). The dialog defaults
-  to **MP3 at 192 kbps** and offers M4A (AAC), OGG (Vorbis), Opus, FLAC and WAV
-  with per-format bitrates; converted files are saved to
+  video on the player stage, or a YouTube result → *Convert to audio…*. The
+  dialog defaults to **MP3 at 192 kbps** and offers M4A (AAC), OGG (Vorbis),
+  Opus, FLAC and WAV with per-format bitrates; converted files are saved to
   `<Downloads>/Audio`, source videos are never modified, and duplicate names
   get ` (2)`, ` (3)` suffixes instead of overwriting existing audio. Conversion
-  runs in the background with header/Downloads progress plus pause, resume and
-  cancel controls, and shows clear hints if `ffmpeg` (or `yt-dlp` for YouTube
-  items) is missing or an input cannot be decoded
+  runs in the background with header/Downloads progress rows (with pause,
+  resume, cancel and a preserved video thumbnail), and the extracted/fetched
+  artwork stays with converted audio in Downloads, lists and the player. Clear
+  hints explain if `ffmpeg` (or `yt-dlp` for YouTube items) is missing or an
+  input cannot be decoded
 - **Up Next** queue view (**Queue** button in the header or `Q`): see upcoming
   items, jump to one, move or remove queue entries
 - **Watch Later** tab for saved stream/playlist links (right-click → *Save for
@@ -167,7 +171,7 @@ playing and the current song title in the header.*
 | `Enter`, `Double-click` | Play selected item |
 | `Delete`, `S`, `A` | Remove, star, or add selected row(s) to Playlist |
 | `F2` | Rename the selected download (extension preserved) |
-| Right-click | Context menu (Add, Star, Save for Later, Copy link, Download video / Download all, Convert to audio, Choose video file, Rename, Remove) |
+| Right-click | Context menu (Add, Star, Save for Later, Copy link, Download video / Download all, Convert to audio, Rename, Remove) |
 | `Alt+↑ / ↓`, `Ctrl+Shift+↑ / ↓`, drag rows | Reorder the Playlist, Favorites, Downloads or Up Next queue |
 | `Q` | Open the Up Next queue |
 | `Ctrl+Shift+M` | Toggle the mini player |

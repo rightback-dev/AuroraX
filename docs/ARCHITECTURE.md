@@ -127,17 +127,20 @@ without reloading audio (`vid=auto` restores the picture).
 from media with no video track, and `LOADED` events never clear an explicit
 override.
 Stop, queue exhaustion and playback errors reset the override, which is a
-session-only state and is never written to settings. Audio-mode artwork is
-sized responsively by `video_view.art_size_for_stage(width, height, *,
-fullscreen=False, mini=False)`: full screen uses the shorter stage edge × 0.68
-(240–640 px), mini mode × 0.82 (96–420 px) and normal layout × 0.62
-(140–420 px), rounded to 4 px (fallbacks 560/144/240 when dimensions are
-unknown), for both the animated `music.gif` frames and
-the no-cover placeholder tile. `App._audio_art_size()` selects the live size
-from `VideoView` dimensions and mode, `_refresh_video()` / `set_art_max_size()`
-reload art on resize (debounced) and mode changes, and `LogoService` caches
-1024 px logo sources under the versioned `v2` cache key so enlarged covers stay
-sharp while shared cache images are never mutated in place.
+session-only state and is never written to settings. Audio-mode fallback
+artwork (the animated `music.gif` frames and no-cover placeholder tile) keeps a
+small fixed size via `video_view.art_size_for_stage()` — 120 px in normal and
+full-screen modes, 90 px in mini mode. Real cover artwork instead fills and
+crops the whole stage: `video_view.cover_size_for_stage(width, height, *,
+fullscreen=False, mini=False)` returns the live stage rectangle (with 520×448,
+340×230 and 1280×720 fallbacks), and `LogoService.cover_photo()` renders it
+through `_cover_from_file()` with a rounded-corner alpha mask. `App` selects
+those sizes in `_audio_art_size()` / `_stage_cover_size()`, `_refresh_video()`
+calls `VideoView.show_logo(..., fill=...)` and reloads on resize (debounced via
+`_apply_stage_art_size()`) and mode changes; `LogoService` caches 1024 px logo
+sources under the versioned `v2` cache key so enlarged covers stay sharp while
+shared cache images are never mutated in place. Square list/header icons keep
+using `_from_file()` / `photo()`.
 
 ## Now-playing metadata and EPG
 
@@ -259,14 +262,17 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   chrome, lowers `minsize`, places an always-on-top mini window centered on the
   virtual screen (`_mini_position()`) and keeps `VideoView` / mpv's
   surface mapped. The window is resizable: `storage.settings.clamp_mini_size()`
-  enforces screen-aware bounds (`MINI_MIN_WIDTH` 280, `MINI_MIN_HEIGHT` 190,
-  `MINI_MAX_WIDTH` 1600, `MINI_MAX_HEIGHT` 1200), `Settings.mini_width` /
-  `mini_height` default to 340×230 and persist the user's chosen size
-  (root `<Configure>` updates them and debounces saving via
-  `_remember_mini_size()` / `_save_mini_size()`); exiting
-  restores the saved normal geometry and topmost state, and closing while mini
-  persists the saved full-window geometry rather than the mini size. Live
-  resize also recalculates artwork dimensions through `art_size_for_stage()`.
+  enforces screen-aware bounds (`MINI_MIN_WIDTH` 340, `MINI_MIN_HEIGHT` 230,
+  `MINI_MAX_WIDTH` 800, `MINI_MAX_HEIGHT` 560; `MINI_SIZE_PRESETS` lists the
+  340×230 standard, 480×320, 640×420 and 800×560 maximum choices),
+  `Settings.mini_width` / `mini_height` default to 340×230 and persist the
+  user's chosen size (root `<Configure>` updates them and debounces saving via
+  `_remember_mini_size()` / `_save_mini_size()`). `SettingsDialog` exposes the
+  presets, custom width×height entries and Restore standard; `_apply_settings_changes()`
+  clamps and live-resizes/re-centres the open mini player. Exiting restores the
+  saved normal geometry and topmost state, and closing while mini persists the
+  saved full-window geometry rather than the mini size. Live resize also
+  recalculates cover dimensions through `cover_size_for_stage()`.
   The mini transport is a normal docked child row (`_mini_bar` at grid row 2),
   so it moves with the window natively without a separate toplevel or position
   syncing. `dialogs._centre()` falls back to the screen centre whenever a modal
@@ -325,17 +331,29 @@ and result-quantity controls), see [`CHANGES_EXPLAINED.md`](CHANGES_EXPLAINED.md
   for YouTube), asks `dialogs.AudioConvertDialog` for format/bitrate, then
   queues one `TaskRunner` job at a time via `_queue_audio_conversion()` /
   `_start_next_audio_conversion()` with pause/resume/cancel controls,
-  `_audio_jobs` progress rows merged into the Downloads panel, and
-  collision-safe names for both local and yt-dlp templates. `MediaListView`
-  exposes shared right-click entries (`on_convert_to_audio`,
-  `on_choose_video_file`) used by every list including Downloads and YouTube
-  results; `VideoView.on_context_menu` adds the same actions for the currently
-  playing stage item.
-- The Downloads tab derives each local file's thumbnail from the `[video_id]`
-  suffix yt-dlp adds to saved filenames (`downloads.thumbnail_url_for_filename`)
-  and attaches it as the item's `logo`, so the shared `LogoService` caches and
-  renders the YouTube thumbnail in the list; non-matching local files keep the
-  letter placeholder.
+  `_audio_jobs` progress rows merged into the Downloads panel (including lazily
+  built Downloads panels), and collision-safe names for both local and yt-dlp
+  templates. `MediaListView` exposes the shared right-click
+  `on_convert_to_audio` entry used by every list including Downloads and
+  YouTube results; `VideoView.on_context_menu` adds the same action for the
+  currently playing stage item. There is no standalone file-picker conversion
+  entry. `services/thumbnails.py` keeps decorative artwork for converted audio
+  keyed by output filename (`store_thumbnail()`, `cached_thumbnail()`,
+  `rename_thumbnail()`, `remove_thumbnail()`); `source_thumbnail_bytes()`
+  preserves a local logo, fetches a YouTube thumbnail or extracts a video frame
+  through ffmpeg (`extract_video_thumbnail_bytes()`) without modifying the
+  source. The worker sends thumbnail bytes on `_audio_thumb_results` for the
+  progress row, and stores the cached artwork after conversion succeeds.
+- The Downloads tab derives each local file's thumbnail from the cached
+  converted-audio artwork (`thumbnails.cached_thumbnail_uri()`) or the
+  `[video_id]` suffix yt-dlp adds to saved filenames
+  (`downloads.thumbnail_url_for_filename`) and attaches it as the item's
+  `logo`, so the shared `LogoService` caches and renders the thumbnail in the
+  list; `LogoService.photo()` / `cover_photo()` / `has_artwork()` also fall back
+  to the converted-audio cache by filename so local converted files show their
+  cover in lists and the player. Renaming/deleting a download in the Downloads
+  panel moves/removes its cache entry; non-matching plain files keep the letter
+  placeholder.
   `DownloadsPanel` scans the folder with `MEDIA_EXTS`, skips temporary
   download artefacts, and confirms deletions on the Tk thread. It also scans
   one level of non-hidden playlist subfolders, sets each nested item's `group`

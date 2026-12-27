@@ -9,23 +9,28 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Added
 - **Video-to-audio conversion**: right-click local video rows in any list, the
   currently playing video on the player stage, or a YouTube result to convert
-  it to audio; *Choose video file to convert…* accepts local videos from an
-  empty or non-video selection. `AudioConvertDialog` defaults to **MP3 192 kbps**
-  and offers M4A (AAC), OGG (Vorbis), Opus, FLAC and WAV with format-specific
-  bitrate choices; output is saved under `<Downloads>/Audio` with
-  collision-safe names, source videos stay untouched, and pure
-  `services/audio_convert.py` runs ffmpeg through `TaskRunner` with progress,
-  pause/resume, cancel and clear errors for missing tools or invalid input.
-  YouTube results convert through yt-dlp `--extract-audio` (and playlist URLs
-  are not treated as direct videos).
-- **Resizable mini player with saved size**: drag the mini-player window edges
-  to resize within screen-aware minimum and maximum bounds; the chosen size is
-  persisted in `settings.json` (`mini_width`/`mini_height`) across restarts
-  while the normal window keeps its own geometry.
-- **Responsive high-resolution player artwork**: audio-mode animated artwork
-  and the no-cover placeholder now scale with the player stage in normal, mini
-  and full-screen modes, using `art_size_for_stage()` and a versioned 1024 px
-  logo cache (`v2`) so enlarged artwork stays sharp.
+  it to audio. `AudioConvertDialog` defaults to **MP3 192 kbps** and offers M4A
+  (AAC), OGG (Vorbis), Opus, FLAC and WAV with format-specific bitrate choices;
+  output is saved under `<Downloads>/Audio` with collision-safe names, source
+  videos stay untouched, and pure `services/audio_convert.py` runs ffmpeg
+  through `TaskRunner` with progress, pause/resume, cancel and clear errors for
+  missing tools or invalid input. YouTube results convert through yt-dlp
+  `--extract-audio` (and playlist URLs are not treated as direct videos).
+  Conversion progress appears in header/Downloads rows with a thumbnail, and
+  converted audio keeps its artwork (a source video frame, existing local
+  logo or fetched YouTube thumbnail) in the cache, Downloads, lists and player.
+- **Mini player size bounds and Settings controls**: the mini player is
+  resizable between the standard 340×230 minimum and a modest 800×560 maximum.
+  **Settings → Mini player** offers presets (340×230, 480×320, 640×420,
+  800×560), a custom size and Restore standard; changes apply live while mini
+  mode is open, and the chosen size is persisted in `settings.json`
+  (`mini_width`/`mini_height`) across restarts while the normal window keeps its
+  own geometry.
+- **Stage-filling cover artwork with small fixed placeholders**: real cover
+  artwork fills and crops the player stage with rounded corners in normal, mini
+  and full-screen modes from high-resolution cached sources (`v2`, up to
+  1024 px), while the animated music GIF and no-cover placeholder stay at their
+  small fixed sizes (120 px normal/full-screen, 90 px mini).
 - **YouTube Select-all toggle**: the Select all button selects every result,
   and clicking it again when all are selected clears the selection; its
   tooltip and status text update accordingly.

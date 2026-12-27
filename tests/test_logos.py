@@ -155,3 +155,61 @@ def test_logo_download_keeps_1024px_source_without_upscaling(
     saved_small = service._download("https://example.com/small.png")
     with Image.open(saved_small) as image:
         assert image.size == (320, 180)
+
+
+def test_cached_converted_audio_artwork_and_stage_cover_crop(tmp_path, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    from aurorax.core.models import MediaItem
+    from aurorax.services.thumbnails import store_thumbnail
+
+    class FakePhoto:
+        def __init__(self, image):
+            self.image = image
+
+        def width(self):
+            return self.image.width
+
+        def height(self):
+            return self.image.height
+
+    monkeypatch.setattr(
+        "aurorax.services.logos.ImageTk.PhotoImage",
+        lambda image: FakePhoto(image),
+    )
+    service, _tasks = _service(tmp_path, monkeypatch)
+    audio = tmp_path / "Clip.mp3"
+    audio.write_bytes(b"converted-audio")
+    item = MediaItem.from_path(audio)
+    assert service.has_artwork(item) is False
+    assert service._cached_local_artwork(item) is None
+
+    # Without artwork the stage gets the small square placeholder tile.
+    placeholder = service.cover_photo(item, 300, 180, radius=12)
+    assert (placeholder.width(), placeholder.height()) == (120, 120)
+
+    buffer = io.BytesIO()
+    Image.new("RGBA", (400, 400), (190, 64, 42, 255)).save(
+        buffer, format="PNG",
+    )
+    stored = store_thumbnail(audio.name, buffer.getvalue())
+    assert stored is not None
+    stored_bytes = stored.read_bytes()
+    assert service.has_artwork(item) is True
+    assert service._cached_local_artwork(item) == stored
+
+    thumb = service.photo(item, 24)
+    assert (thumb.width(), thumb.height()) == (24, 24)
+
+    # Cover artwork fills/crops the exact stage rectangle and applies rounded
+    # clipping; the cached thumbnail remains untouched.
+    cover = service.cover_photo(item, 240, 120, radius=20)
+    assert (cover.width(), cover.height()) == (240, 120)
+    image = cover.image
+    assert image.size == (240, 120)
+    assert image.getpixel((0, 0))[3] == 0
+    assert image.getpixel((239, 119))[3] == 0
+    assert image.getpixel((120, 60)) == (190, 64, 42, 255)
+    assert stored.read_bytes() == stored_bytes

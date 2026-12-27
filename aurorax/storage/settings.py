@@ -28,8 +28,8 @@ _LIMITS = {
     "window_height": (400, 10_000),
     "overlay_timeout_ms": (800, 15_000),
     "overlay_opacity": (40, 100),
-    "mini_width": (280, 1600),
-    "mini_height": (190, 1200),
+    "mini_width": (340, 800),
+    "mini_height": (230, 560),
 }
 YT_LIMIT_MIN = 1
 YT_LIMIT_MAX = 100
@@ -43,10 +43,16 @@ PLAYLIST_IMPORT_MODES = ("append", "replace")
 THEME_MODES = ("dark", "light", "system")
 MINI_WIDTH_DEFAULT = 340
 MINI_HEIGHT_DEFAULT = 230
-MINI_MIN_WIDTH = 280
-MINI_MIN_HEIGHT = 190
-MINI_MAX_WIDTH = 1600
-MINI_MAX_HEIGHT = 1200
+MINI_MIN_WIDTH = 340
+MINI_MIN_HEIGHT = 230
+MINI_MAX_WIDTH = 800
+MINI_MAX_HEIGHT = 560
+MINI_SIZE_PRESETS = (
+    (MINI_WIDTH_DEFAULT, MINI_HEIGHT_DEFAULT),
+    (480, 320),
+    (640, 420),
+    (MINI_MAX_WIDTH, MINI_MAX_HEIGHT),
+)
 
 
 def clamp_mini_size(width, height, *, screen_w: int | None = None,

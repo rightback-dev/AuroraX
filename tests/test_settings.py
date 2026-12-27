@@ -117,8 +117,14 @@ def test_numeric_ranges_are_clamped():
 
 
 def test_mini_player_size_validation_and_clamp():
-    assert (MINI_MIN_WIDTH, MINI_MIN_HEIGHT) == (280, 190)
-    assert (MINI_MAX_WIDTH, MINI_MAX_HEIGHT) == (1600, 1200)
+    from aurorax.storage.settings import MINI_SIZE_PRESETS
+
+    assert (MINI_WIDTH_DEFAULT, MINI_HEIGHT_DEFAULT) == (340, 230)
+    assert (MINI_MIN_WIDTH, MINI_MIN_HEIGHT) == (340, 230)
+    assert (MINI_MAX_WIDTH, MINI_MAX_HEIGHT) == (800, 560)
+    assert MINI_SIZE_PRESETS == (
+        (340, 230), (480, 320), (640, 420), (800, 560),
+    )
 
     explicit = Settings.from_dict({"mini_width": 512, "mini_height": 384})
     assert (explicit.mini_width, explicit.mini_height) == (512, 384)
@@ -137,14 +143,20 @@ def test_mini_player_size_validation_and_clamp():
     assert clamp_mini_size("bad", "bad") == (
         MINI_WIDTH_DEFAULT, MINI_HEIGHT_DEFAULT,
     )
-    # Screen-aware bounds keep the mini player inside smaller displays.
-    assert clamp_mini_size(1280, 900, screen_w=1024, screen_h=768) == (1024, 768)
-    assert clamp_mini_size(1280, 900, screen_w=1920, screen_h=1080) == (1280, 900)
-    assert clamp_mini_size(1280, 900, screen_w=2560, screen_h=1440) == (
-        1280, 900,
+    # Screen-aware bounds keep the mini player inside smaller displays but
+    # never exceed the modest 800x560 maximum or fall below 340x230.
+    assert clamp_mini_size(1280, 900, screen_w=1024, screen_h=768) == (
+        MINI_MAX_WIDTH, MINI_MAX_HEIGHT,
     )
+    assert clamp_mini_size(1280, 900, screen_w=1920, screen_h=1080) == (
+        MINI_MAX_WIDTH, MINI_MAX_HEIGHT,
+    )
+    assert clamp_mini_size(480, 320, screen_w=2560, screen_h=1440) == (480, 320)
     assert clamp_mini_size(9999, 9999, screen_w=2560, screen_h=1440) == (
         MINI_MAX_WIDTH, MINI_MAX_HEIGHT,
+    )
+    assert clamp_mini_size(9999, 9999, screen_w=700, screen_h=500) == (
+        700, 500,
     )
     assert clamp_mini_size(9999, 9999, screen_w=200, screen_h=100) == (
         MINI_MIN_WIDTH, MINI_MIN_HEIGHT,

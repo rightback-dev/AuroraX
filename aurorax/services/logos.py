@@ -14,10 +14,12 @@ import urllib.request
 from collections import OrderedDict
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageTk
 
 from aurorax import config
 from aurorax.core.models import MediaItem
+from aurorax.services.audio_convert import local_path_from_uri
+from aurorax.services.thumbnails import cached_thumbnail
 
 log = logging.getLogger(__name__)
 
@@ -103,7 +105,73 @@ class LogoService:
                 path = None
             if path is not None and path.is_file():
                 return self._from_file(path, size)
+        cached = self._cached_local_artwork(item)
+        if cached is not None:
+            return self._from_file(cached, size)
         return self._placeholder(item.title, size)
+
+    def has_artwork(self, item: MediaItem | None) -> bool:
+        """True when an item has a logo/cover or cached converted-audio art."""
+        if item is None:
+            return False
+        if (item.logo or "").strip():
+            return True
+        return self._cached_local_artwork(item) is not None
+
+    def _cached_local_artwork(self, item: MediaItem) -> Path | None:
+        """Thumbnail cached for a converted audio file by output filename."""
+        if item is None:
+            return None
+        path = local_path_from_uri(str(item.uri or ""))
+        if path is None:
+            return None
+        return cached_thumbnail(path.name)
+
+    def cover_photo(
+        self, item: MediaItem, width: int, height: int, radius: int = 0,
+        on_ready=None, *, placeholder_size: int = 120,
+    ) -> ImageTk.PhotoImage:
+        """Fill/crop ``item``'s artwork to the stage rectangle.
+
+        Unlike :meth:`photo` (transparent square tiles for list rows/headers),
+        a real player cover fills the whole stage, cropped to the stage aspect
+        ratio and masked to ``radius`` rounded corners. Until a remote image is
+        cached a small square placeholder is returned.
+        """
+        try:
+            width, height, radius = int(width), int(height), int(radius)
+        except (TypeError, ValueError):
+            return self._placeholder(item.title, placeholder_size)
+        if width <= 1 or height <= 1:
+            return self._placeholder(item.title, placeholder_size)
+        source = (item.logo or "").strip()
+        if source.startswith(("http://", "https://")):
+            path = self._path_for(source)
+            if path.is_file():
+                return self._cover_from_file(path, width, height, radius)
+            if (
+                source not in self._pending
+                and len(self._pending) < self._max_pending
+                and not config.low_memory(384)
+            ):
+                self._pending.add(source)
+                self._tasks.submit(
+                    lambda: self._download(source),
+                    lambda result: self._downloaded(source, result, on_ready),
+                    lambda exc: self._pending.discard(source),
+                )
+            return self._placeholder(item.title, placeholder_size)
+        if source:
+            try:
+                path = Path(source).expanduser()
+            except OSError:
+                path = None
+            if path is not None and path.is_file():
+                return self._cover_from_file(path, width, height, radius)
+        cached = self._cached_local_artwork(item)
+        if cached is not None:
+            return self._cover_from_file(cached, width, height, radius)
+        return self._placeholder(item.title, placeholder_size)
 
     # ---------------------------------------------------------------- internals
     def prune_cache(
@@ -213,6 +281,41 @@ class LogoService:
         self._store_photo(key, photo)
         return photo
 
+    def _cover_from_file(
+        self, path: Path, width: int, height: int, radius: int = 0,
+    ) -> ImageTk.PhotoImage:
+        """Render a cover image cropped to fill ``width × height`` with rounded corners."""
+        key = ("cover", str(path), width, height, radius)
+        cached = self._photos.get(key)
+        if cached is not None:
+            self._photos.move_to_end(key)
+            return cached
+        try:
+            with Image.open(path) as raw:
+                image = raw.convert("RGBA")
+        except OSError:
+            return self._placeholder(path.stem, min(120, width, height))
+        # Scale to cover the rectangle, then centre-crop the overflow.
+        scale = max(width / max(1, image.width), height / max(1, image.height))
+        resized_w = max(width, int(round(image.width * scale)))
+        resized_h = max(height, int(round(image.height * scale)))
+        resized = image.resize((resized_w, resized_h), _LANCZOS)
+        left = (resized_w - width) // 2
+        top = (resized_h - height) // 2
+        cover = resized.crop((left, top, left + width, top + height))
+        if radius > 0:
+            radius = min(radius, width // 2, height // 2)
+            mask = Image.new("L", (width, height), 0)
+            ImageDraw.Draw(mask).rounded_rectangle(
+                [0, 0, width - 1, height - 1], radius=radius, fill=255,
+            )
+            cover.putalpha(
+                ImageChops.multiply(cover.getchannel("A"), mask)
+            )
+        photo = ImageTk.PhotoImage(cover)
+        self._store_photo(key, photo)
+        return photo
+
     def _placeholder(self, title: str, size: int) -> ImageTk.PhotoImage:
         letter = (title or "?").strip()[:1].upper()
         key = ("placeholder", letter, size)
@@ -244,8 +347,8 @@ class LogoService:
 
     @staticmethod
     def _photo_size(key: tuple) -> int:
-        last = key[-1] if key else 0
-        return last if isinstance(last, int) else 0
+        numbers = [part for part in key if isinstance(part, int)]
+        return max(numbers) if numbers else 0
 
     def _store_photo(self, key: tuple, photo: ImageTk.PhotoImage) -> None:
         self._photos[key] = photo

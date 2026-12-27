@@ -1389,27 +1389,28 @@ that each action button renders at least its requested width.
 
 ### 11.17 Resize the mini player and keep its size
 
-The mini player is no longer fixed at 340×230. You can drag any edge or corner
-of the small window to make it wider or taller (or snap it back smaller). The
-app remembers that size in `settings.json` (`mini_width` and `mini_height`) so
-the next launch opens the mini player at the same size, while the normal
-window still remembers its own separate geometry. Resizing is clamped to
-sensible bounds — at least 280×190 and no larger than the screen or the global
-1600×1200 limit — so the transport controls and artwork always stay usable. A
-saved size is written shortly after you finish dragging (debounced) and again
-when closing, so an abrupt exit does not lose it.
+The mini player is still centered at its standard 340×230 size by default, but
+you can resize it without letting it take over the screen. Dragging any edge or
+corner is clamped to **340×230 minimum** and a modest **800×560 maximum** (or
+the screen, if smaller); the standard 340×230 is the minimum. **Settings →
+Mini player** offers matching size choices — 340×230 (standard), 480×320,
+640×420, 800×560 (maximum), a Custom… width×height entry and **Restore
+340×230** — and preset/custom changes apply immediately while the mini player is
+open and re-centre it. The chosen size is saved in `settings.json`
+(`mini_width`/`mini_height`) shortly after resizing (debounced) and again on
+closing, so the next launch opens the mini player at the same size while the
+normal window keeps its own separate geometry.
 
-### 11.18 Sharper, larger player artwork
+### 11.18 Cover artwork fills the stage; placeholders stay small
 
-In audio-only mode (or when an audio file shows cover art) the player artwork
-used to be capped at 120 px in the normal window and 90 px in mini mode. It is
-now sized responsively from the actual player stage: modest in a normal
-window, larger in full screen, and scaling as you resize the mini player, with
-a small 4 px step so dragging does not constantly decode new images. Logo and
-cover images fetched from the internet are cached at up to 1024 px (under a
-new cache version) and scaled down to the target size on screen, so the larger
-artwork stays crisp instead of looking pixelated. The animated music GIF and
-the no-cover placeholder follow the same sizing rules.
+Real cover artwork (a radio/channel logo, local cover or YouTube thumbnail) now
+fills and crops the whole player stage with rounded corners in normal, mini and
+full-screen modes, instead of sitting as a small square in the middle. Images
+fetched from the internet are cached at up to 1024 px (under the `v2` cache
+version) and the source cache file stays untouched while covers are cropped to
+the live stage size. The animated music GIF and no-cover placeholder keep their
+small, fixed pre-11.18 sizing — 120 px in normal/full-screen mode and 90 px in
+mini mode — so text and animation never become oversized.
 
 ### 11.19 Convert videos to audio
 
@@ -1417,11 +1418,11 @@ You can now turn videos into audio files without touching the source videos:
 
 - **Where:** right-click a local video row in any list (Playlist, Folder,
   Recent, Favorites, Downloads, Watch Later, or YouTube results) → **Convert
-  to audio…**. If nothing convertible is selected, the same menu offers
-  **Choose video file to convert…** to pick files from disk. You can also
-  right-click the video currently playing on the player stage to convert it.
-  Multi-select batches show **Convert N videos to audio…** and queue one after
-  another.
+  to audio…**. You can also right-click the video currently playing on the
+  player stage to convert it. Multi-select batches show **Convert N videos to
+  audio…** and queue one after another. The standalone *Choose video file to
+  convert…* picker has been removed; conversion acts on the selected row(s) or
+  the playing video.
 - **Options:** the dialog defaults to **MP3 at 192 kbps** and also offers M4A
   (AAC), OGG (Vorbis), Opus, FLAC (lossless) and WAV (lossless), with bitrate
   choices appropriate to each format. Lossless choices disable the bitrate
@@ -1430,11 +1431,18 @@ You can now turn videos into audio files without touching the source videos:
   configured download folder, e.g. `~/Downloads/AuroraX/Audio`). If a file with
   the same name already exists, AuroraX picks `Name (2).mp3`, `Name (3).mp3`,
   and so on — the original video and earlier audio files are left alone.
+- **Thumbnails:** a small artwork thumbnail is cached per output filename from
+  a source video frame (via ffmpeg, read-only), an existing local logo, or the
+  fetched YouTube thumbnail. It appears in the conversion progress row and
+  stays with the converted audio in Downloads, other lists and the player
+  (cover fills the stage); renaming/deleting the download moves/drops the
+  cached artwork, and the source video is never modified.
 - **Progress and errors:** conversion runs in the background, appears in the
-  header and Downloads progress rows, and can be paused, resumed or cancelled
-  like a download. YouTube results use `yt-dlp` with audio extraction. Clear
-  messages explain when `ffmpeg` (or `yt-dlp` for YouTube) is missing or when
-  a selected file is not a valid video.
+  header and Downloads progress rows (with thumbnail and pause/resume/cancel
+  controls, even if the Downloads tab is opened mid-conversion). YouTube
+  results use `yt-dlp` with audio extraction. Clear messages explain when
+  `ffmpeg` (or `yt-dlp` for YouTube) is missing or when a selected file is not
+  a valid video.
 
 ### 11.20 YouTube Select all now toggles off
 

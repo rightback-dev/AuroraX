@@ -22,31 +22,35 @@ from aurorax.ui.window_shape import apply_rounded_shape
 log = logging.getLogger(__name__)
 
 
-def art_size_for_stage(width: int, height: int, *, fullscreen: bool = False,
-                       mini: bool = False) -> int:
-    """Target artwork size (longest side) for the current player stage.
+ART_SIZE_NORMAL = 120
+ART_SIZE_MINI = 90
 
-    Artwork should feel like part of the stage in every mode: modest in a
-    normal window, generous in fullscreen and proportional while the mini
-    player is resized. Quantising to 4 px keeps drag-resizing from decoding a
-    new GIF frame set on every single pixel change.
+
+def art_size_for_stage(width: int = 0, height: int = 0, *,
+                       fullscreen: bool = False, mini: bool = False) -> int:
+    """Fixed display size for the no-cover placeholder and animated music GIF.
+
+    Real cover artwork fills the player stage instead (see ``cover_size_for_stage``);
+    the placeholder and GIF intentionally stay small and constant like earlier
+    versions — 120 px in a normal/fullscreen window and 90 px in mini mode.
     """
-    if width <= 1 or height <= 1:
-        if fullscreen:
-            return 560
-        if mini:
-            return 144
-        return 240
-    shortest = max(1, min(int(width), int(height)))
+    return ART_SIZE_MINI if mini else ART_SIZE_NORMAL
+
+
+def cover_size_for_stage(width: int, height: int, *, fullscreen: bool = False,
+                         mini: bool = False) -> tuple[int, int]:
+    """Pixel size of cover artwork that fills/crops the whole stage."""
+    try:
+        width, height = int(width), int(height)
+    except (TypeError, ValueError):
+        width = height = 0
+    if width > 1 and height > 1:
+        return width, height
+    if mini:
+        return 340, 230
     if fullscreen:
-        raw, low, high = shortest * 0.68, 240, 640
-    elif mini:
-        raw, low, high = shortest * 0.82, 96, 420
-    else:
-        raw, low, high = shortest * 0.62, 140, 420
-    size = int(round(raw / 4.0)) * 4
-    size = max(low, min(high, size))
-    return max(16, size)
+        return 1280, 720
+    return 520, 448
 
 
 class GifAnimation:
@@ -166,6 +170,7 @@ class VideoView(ctk.CTkFrame):
         self._art_visible = False
         self._logo_label = tk.Label(self, image="", bg="black", bd=0)
         self._logo_image = None
+        self._logo_fill = False
         self._idle_frame = tk.Frame(self.surface, bg="black", bd=0, highlightthickness=0)
         self._idle_mark = tk.Label(
             self._idle_frame, text="\u25b6", bg="black", fg=theme.ACCENT,
@@ -353,15 +358,31 @@ class VideoView(ctk.CTkFrame):
             self._art_label.place_forget()
             self._art.unload()
 
-    def show_logo(self, image) -> None:
-        """Show a channel logo in the picture area (used for audio streams)."""
+    def show_logo(self, image, *, fill: bool = False) -> None:
+        """Show a channel logo or cover artwork in the picture area.
+
+        ``fill=True`` stretches the widget over the whole stage so a
+        stage-sized cropped cover image fills the player; the default centres
+        small square logos/placeholders in the stage.
+        """
         if image is None:
             self._logo_image = None
+            self._logo_fill = False
             self._logo_label.place_forget()
             return
         self._logo_image = image
-        self._logo_label.configure(image=image)
-        self._logo_label.place(in_=self.surface, relx=0.5, rely=0.5, anchor="center")
+        self._logo_fill = bool(fill)
+        if fill:
+            try:
+                self._logo_label.configure(image=image, bg=theme.BG)
+            except tk.TclError:
+                self._logo_label.configure(image=image)
+            self._logo_label.place(in_=self, x=0, y=0, relwidth=1, relheight=1)
+        else:
+            self._logo_label.configure(image=image, bg="black")
+            self._logo_label.place(
+                in_=self.surface, relx=0.5, rely=0.5, anchor="center",
+            )
         self._logo_label.lift()
 
     def show_idle(self, visible: bool, title: str | None = None) -> None:

@@ -30,6 +30,11 @@ from aurorax.services.downloads import (
     thumbnail_url_for_filename,
 )
 from aurorax.services.logos import LogoService
+from aurorax.services.thumbnails import (
+    cached_thumbnail_uri,
+    remove_thumbnail,
+    rename_thumbnail,
+)
 from aurorax.storage.download_order import DownloadOrderStore
 from aurorax.storage.history import HistoryStore
 from aurorax.storage.settings import Settings
@@ -322,7 +327,10 @@ class DownloadsPanel(ctk.CTkFrame):
             changes = {}
             if record.folder:
                 changes["group"] = record.folder
-            logo = thumbnail_url_for_filename(path.name)
+            logo = (
+                cached_thumbnail_uri(path.name)
+                or thumbnail_url_for_filename(path.name)
+            )
             if logo:
                 changes["logo"] = logo
             if changes:
@@ -464,6 +472,7 @@ class DownloadsPanel(ctk.CTkFrame):
                 f"Could not rename “{source.name}”:\n{exc}",
             )
             return
+        rename_thumbnail(source.name, target.name)
         old_uri = selected[0].uri
         renamed = MediaItem.from_path(target)
         folder = self._settings.effective_download_dir
@@ -505,6 +514,8 @@ class DownloadsPanel(ctk.CTkFrame):
                 Path(item.uri).unlink()
             except OSError as exc:
                 failed.append(f"{item.title}: {exc}")
+            else:
+                remove_thumbnail(Path(item.uri).name)
         root = self._settings.effective_download_dir
         for parent in {Path(item.uri).parent for item in items}:
             if parent == root:

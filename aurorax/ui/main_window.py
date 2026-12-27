@@ -11,7 +11,6 @@ import tkinter as tk
 from collections import deque
 from pathlib import Path
 from queue import Empty, SimpleQueue
-from tkinter import filedialog
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
@@ -19,7 +18,7 @@ import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from aurorax import config
-from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS, VIDEO_EXTS
+from aurorax.config import MEDIA_EXTS, PLAYLIST_EXTS
 from aurorax.core.models import MediaItem, PlaybackStatus, is_stream_uri
 from aurorax.engine.mpv_engine import MpvEngine, MpvEngineError
 from aurorax.services.audio_convert import (
@@ -51,6 +50,7 @@ from aurorax.services.downloads import (
 from aurorax.services.epg import EpgService
 from aurorax.services.logos import LogoService
 from aurorax.services.now_playing import NowPlayingService
+from aurorax.services.thumbnails import source_thumbnail_bytes, store_thumbnail
 from aurorax.services.ytdlp import (
     YtDlpError,
     expand_youtube,
@@ -91,7 +91,7 @@ from aurorax.ui.popup_menu import PopupMenu
 from aurorax.ui.queue_dialog import QueueDialog
 from aurorax.ui.sidebar import SECTIONS, LibrarySidebar, NavigationSidebar
 from aurorax.ui.tasks import TaskRunner
-from aurorax.ui.video_view import VideoView, art_size_for_stage
+from aurorax.ui.video_view import VideoView, art_size_for_stage, cover_size_for_stage
 from aurorax.ui.widgets import ElidedLabel, Tooltip, _tinted_icon
 from aurorax.ui.window_shape import install_x_error_guard
 
@@ -203,6 +203,7 @@ class App(ctk.CTk):
         self._saved_geometry: str | None = None
         self._stage_resize_after: str | None = None
         self._last_art_size: int | None = None
+        self._last_cover_size: tuple[int, int] | None = None
         self._mini_save_after: str | None = None
         self._state_key = None
         self._header_key = None
@@ -210,6 +211,7 @@ class App(ctk.CTk):
         self._download_progress: "SimpleQueue[tuple[str, float]]" = SimpleQueue()
         self._download_thumb_results: "SimpleQueue[tuple[str, bytes]]" = SimpleQueue()
         self._audio_progress: "SimpleQueue[tuple[str, float]]" = SimpleQueue()
+        self._audio_thumb_results: "SimpleQueue[tuple[str, bytes]]" = SimpleQueue()
         self._audio_queue: deque[dict] = deque()
         self._audio_jobs: dict[str, dict] = {}
         self._audio_active: str | None = None
@@ -509,7 +511,10 @@ class App(ctk.CTk):
         self._stage_resize_after = None
         if self._closing:
             return
-        if self._audio_art_size() != self._last_art_size:
+        if (
+            self._audio_art_size() != self._last_art_size
+            or self._stage_cover_size() != self._last_cover_size
+        ):
             self._refresh_video()
 
     def _remember_mini_size(self, width, height) -> None:
@@ -604,7 +609,7 @@ class App(ctk.CTk):
                 on_settings_changed=lambda: self._settings_store.save(),
             )
             self.downloads_panel = panel
-            panel.update_progress(self._download_jobs)
+            panel.update_progress({**self._download_jobs, **self._audio_jobs})
         elif name == "Radio":
             panel = RadioPanel(
                 frame, self.controller, self.tasks, self.history, self.logos,
@@ -647,7 +652,6 @@ class App(ctk.CTk):
         list_view.on_download = self._download_items
         list_view.on_download_playlists = self._download_playlists
         list_view.on_convert_to_audio = self._convert_items_to_audio
-        list_view.on_choose_video_file = self._choose_video_to_convert
         if callable(getattr(panel, "_rename_selected", None)):
             list_view.on_rename = lambda items, p=panel: p._rename_selected(items)
 
@@ -953,7 +957,7 @@ class App(ctk.CTk):
         )
 
     def _audio_art_size(self) -> int:
-        """Responsive artwork size derived from the current player stage."""
+        """Fixed small size for placeholder and animated GIF artwork."""
         view = getattr(self, "video_view", None)
         width = height = 0
         if view is not None:
@@ -966,14 +970,39 @@ class App(ctk.CTk):
             fullscreen=self._player_fullscreen, mini=self._mini_mode,
         )
 
+    def _stage_cover_size(self) -> tuple[int, int]:
+        """Stage pixel size that real cover artwork fills and crops to."""
+        view = getattr(self, "video_view", None)
+        width = height = 0
+        if view is not None:
+            try:
+                width, height = view.winfo_width(), view.winfo_height()
+            except tk.TclError:
+                width = height = 0
+        return cover_size_for_stage(
+            width, height,
+            fullscreen=self._player_fullscreen, mini=self._mini_mode,
+        )
+
+    def _stage_cover_radius(self) -> int:
+        view = getattr(self, "video_view", None)
+        if view is None:
+            return 0
+        try:
+            return max(0, int(view.cget("corner_radius") or 0))
+        except (tk.TclError, TypeError, ValueError):
+            return 0
+
     def _refresh_video(self) -> None:
         current = self.controller.current
         audio_active = (
             self.controller.audio_only and self.controller.status is not PlaybackStatus.STOPPED
         )
-        has_cover = bool(current is not None and (current.logo or "").strip())
+        has_cover = self.logos.has_artwork(current)
         art_size = self._audio_art_size()
         self._last_art_size = art_size
+        cover_w, cover_h = self._stage_cover_size()
+        self._last_cover_size = (cover_w, cover_h)
         self.video_view.set_art_max_size(art_size)
         # The animated visual is the fallback when audio has no cover art;
         # a real station/channel logo still wins.
@@ -981,19 +1010,26 @@ class App(ctk.CTk):
             audio_active and self.settings.show_audio_art
             and current is not None and not has_cover
         )
+        cover_fill = False
         if current is not None and audio_active:
             if show_art:
                 logo_image = None
             elif has_cover:
-                logo_image = self.logos.photo(
-                    current, art_size, lambda _p: self._refresh_video(),
+                logo_image = self.logos.cover_photo(
+                    current, cover_w, cover_h, self._stage_cover_radius(),
+                    lambda _p: self._refresh_video(),
+                    placeholder_size=art_size,
+                )
+                cover_fill = (
+                    logo_image.width() == cover_w
+                    and logo_image.height() == cover_h
                 )
             else:
                 logo_image = self.logos.photo_default(art_size)
         else:
             logo_image = None
         if logo_image is not None:
-            self.video_view.show_logo(logo_image)
+            self.video_view.show_logo(logo_image, fill=cover_fill)
             self.video_view.show_art(False)
             self.video_view.set_animating(False)
         else:
@@ -1084,6 +1120,22 @@ class App(ctk.CTk):
         s.download_quality_mode = changes.get("download_quality", s.download_quality_mode)
         if s.download_quality_mode not in ("ask", "youtube"):
             s.download_quality_mode = "ask"
+        raw_mini_w = changes.get("mini_width", s.mini_width)
+        raw_mini_h = changes.get("mini_height", s.mini_height)
+        try:
+            screen_w = self.winfo_screenwidth()
+            screen_h = self.winfo_screenheight()
+        except tk.TclError:
+            screen_w = screen_h = None
+        mini_w, mini_h = clamp_mini_size(
+            raw_mini_w, raw_mini_h, screen_w=screen_w, screen_h=screen_h,
+        )
+        mini_changed = (mini_w, mini_h) != (s.mini_width, s.mini_height)
+        s.mini_width, s.mini_height = mini_w, mini_h
+        if mini_changed and self._mini_mode and not self._closing:
+            x, y = self._mini_position(mini_w, mini_h)
+            self.geometry(f"{mini_w}x{mini_h}+{x}+{y}")
+            self.update_idletasks()
         downloads = self._panels.get("Downloads")
         if downloads is not None:
             downloads.refresh()
@@ -1254,33 +1306,10 @@ class App(ctk.CTk):
                 "Convert to audio…",
                 lambda item=current: self._convert_items_to_audio((item,)),
             ))
-        entries.append((
-            "Choose video file to convert…", self._choose_video_to_convert,
-        ))
+        if not entries:
+            return
         menu = PopupMenu(self, entries, width=248)
         menu.show_at(int(x_root), int(y_root))
-
-    def _choose_video_to_convert(self) -> None:
-        patterns = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTS))
-        paths = filedialog.askopenfilenames(
-            parent=self,
-            title="Choose video file(s) to convert",
-            filetypes=[("Video files", patterns), ("All files", "*.*")],
-        )
-        if not paths:
-            return
-        if isinstance(paths, str):
-            paths = (paths,)
-        items = []
-        for raw in paths:
-            path = Path(str(raw)).expanduser()
-            try:
-                if path.is_file() and path.suffix.lower() in VIDEO_EXTS:
-                    items.append(MediaItem.from_path(path))
-            except OSError:
-                continue
-        if items:
-            self._convert_items_to_audio(tuple(items))
 
     def _convert_items_to_audio(self, items) -> None:
         """Ask for format/bitrate and queue video items for audio conversion."""
@@ -1373,26 +1402,49 @@ class App(ctk.CTk):
                 raise ConversionCancelled("Conversion cancelled.")
             if control.interrupted:
                 raise ConversionInterrupted("Conversion interrupted.")
-            if is_youtube_video_item(item):
+            youtube = is_youtube_video_item(item)
+            source = None
+            if not youtube:
+                source = local_path_from_uri(item.uri)
+                if source is None:
+                    raise AudioConversionError(
+                        f"Not a local video file: {item.title}"
+                    )
+            # Preserve a thumbnail for the progress row and the finished
+            # audio file without touching the source video.
+            thumb_data = None
+            try:
+                thumb_data = source_thumbnail_bytes(
+                    item, ffmpeg=ffmpeg_executable(),
+                    fetch_youtube=fetch_thumbnail,
+                )
+            except Exception:  # noqa: BLE001 - decorative only
+                thumb_data = None
+            if thumb_data:
+                self._audio_thumb_results.put((job_id, thumb_data))
+            if control.cancelled:
+                raise ConversionCancelled("Conversion cancelled.")
+            if control.interrupted:
+                raise ConversionInterrupted("Conversion interrupted.")
+            if youtube:
                 target = unique_output_path(output_dir, item.title, fmt.extension)
                 template_name = target.stem.replace("%", "%%")
                 template = str(target.parent / f"{template_name}.%(ext)s")
-                return download_youtube(
+                result = download_youtube(
                     item.uri, output_dir, self.settings.youtube_quality,
                     kind="audio_only", audio_format=fmt.key,
                     audio_bitrate=bitrate, on_progress=on_progress,
                     control=control, output_template=template,
                 )
-            source = local_path_from_uri(item.uri)
-            if source is None:
-                raise AudioConversionError(
-                    f"Not a local video file: {item.title}"
+            else:
+                result = convert_to_audio(
+                    source, output_dir, fmt.key, bitrate,
+                    on_progress=on_progress, control=control,
+                    output_stem=item.title or source.stem,
                 )
-            return convert_to_audio(
-                source, output_dir, fmt.key, bitrate,
-                on_progress=on_progress, control=control,
-                output_stem=item.title or source.stem,
-            )
+            if thumb_data:
+                store_thumbnail(Path(result).name, thumb_data)
+            return result
 
         self.tasks.submit(
             work,
@@ -1476,6 +1528,18 @@ class App(ctk.CTk):
             changed = True
             if not job.get("paused") and not job.get("cancelling"):
                 status = f"Converting: {job['title']} · {percent:.0f}%"
+        while True:
+            try:
+                job_id, data = self._audio_thumb_results.get_nowait()
+            except Empty:
+                break
+            job = self._audio_jobs.get(job_id)
+            if job is None:
+                continue
+            thumb = self._make_thumbnail(data, (64, 36))
+            if thumb is not None:
+                job["thumbnail"] = thumb
+                changed = True
         if changed:
             self._sync_audio_progress()
         if status is not None:

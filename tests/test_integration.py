@@ -3432,7 +3432,9 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
     from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
     from aurorax.ui import theme
     from aurorax.ui.main_window import App
-    from aurorax.ui.video_view import art_size_for_stage
+    from aurorax.ui.video_view import (
+        ART_SIZE_MINI, ART_SIZE_NORMAL, art_size_for_stage,
+    )
 
     try:
         app = App(headless=True)
@@ -3490,17 +3492,17 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
         view = app.video_view
         assert view._art_visible is True
         normal_size = app._audio_art_size()
+        assert normal_size == ART_SIZE_NORMAL == 120
         assert normal_size == art_size_for_stage(
             view.winfo_width(), view.winfo_height(),
         )
-        assert normal_size >= 140
         assert view._art_max_size == normal_size
         assert max(
             max(frame.width(), frame.height()) for frame in view._art._frames
         ) == normal_size
 
-        # Mini mode docks the same toggle and scales the GIF down with the
-        # smaller stage (while staying above a readable floor).
+        # Mini mode docks the same toggle and keeps the GIF at its small
+        # fixed mini-mode size (90 px).
         app._toggle_mini_mode()
         app.update_idletasks()
         app.update()
@@ -3509,10 +3511,10 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
         assert app._mini_btn_audio_only.cget("state") == "normal"
         assert app._mini_btn_audio_only.cget("fg_color") == theme.ACCENT_SOFT
         mini_size = app._audio_art_size()
+        assert mini_size == ART_SIZE_MINI == 90 < normal_size
         assert mini_size == art_size_for_stage(
             view.winfo_width(), view.winfo_height(), mini=True,
         )
-        assert 96 <= mini_size < normal_size
         assert view._art_max_size == mini_size
         assert max(
             max(frame.width(), frame.height()) for frame in view._art._frames
@@ -3531,8 +3533,7 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
         assert view._art_max_size == normal_size
 
         # The full-screen overlay reuses ControlBar and toggles audio-only
-        # without leaving full screen; artwork stays visible in full screen
-        # and grows generously with the stage.
+        # without leaving full screen; the fallback GIF stays small and fixed.
         bar.btn_audio_only.invoke()
         assert app.controller.audio_only_override is True
         app._toggle_player_fullscreen()
@@ -3540,10 +3541,10 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
         app.update()
         assert app._player_fullscreen is True
         fullscreen_size = app._audio_art_size()
+        assert fullscreen_size == ART_SIZE_NORMAL == 120
         assert fullscreen_size == art_size_for_stage(
             view.winfo_width(), view.winfo_height(), fullscreen=True,
         )
-        assert 240 <= fullscreen_size and fullscreen_size > normal_size
         assert view._art_max_size == fullscreen_size
         assert view._art_visible is True
         overlay = view._overlay
@@ -3577,7 +3578,7 @@ def test_audio_only_toggle_controls_mini_overlay_and_header_style(tmp_path, monk
         gc.unfreeze()
 
 
-def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, monkeypatch):
+def test_audio_artwork_placeholder_and_gif_stay_small_and_fixed(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")
     pytest.importorskip("customtkinter")
@@ -3586,7 +3587,7 @@ def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, mo
     monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
     from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
     from aurorax.ui.main_window import App
-    from aurorax.ui.video_view import art_size_for_stage
+    from aurorax.ui.video_view import ART_SIZE_MINI, ART_SIZE_NORMAL, art_size_for_stage
 
     try:
         app = App(headless=True)
@@ -3612,10 +3613,10 @@ def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, mo
 
         view = app.video_view
         normal_size = app._audio_art_size()
+        assert normal_size == ART_SIZE_NORMAL == 120
         assert normal_size == art_size_for_stage(
             view.winfo_width(), view.winfo_height(),
         )
-        assert normal_size >= 140
         assert view._art_visible is True
         assert view._art_max_size == normal_size
         assert max(
@@ -3626,28 +3627,28 @@ def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, mo
         app.update_idletasks()
         app.update()
         mini_size = app._audio_art_size()
+        assert mini_size == ART_SIZE_MINI == 90 < normal_size
         assert mini_size == art_size_for_stage(
             view.winfo_width(), view.winfo_height(), mini=True,
         )
-        assert 96 <= mini_size < normal_size
         assert view._art_visible is True
         assert view._art_max_size == mini_size
         assert max(
             max(frame.width(), frame.height()) for frame in view._art._frames
         ) == mini_size
 
-        # Dragging the mini player larger scales the animated artwork up
-        # immediately once the queued stage-resize callback runs.
-        app.geometry("800x600+60+60")
+        # Resizing the mini player within its allowed 340x230–800x560 bounds
+        # leaves the small fixed GIF/placeholder size alone.
+        app.geometry("760x520+60+60")
         app.update_idletasks()
         app.update()
         app.update_idletasks()
-        resized_size = app._audio_art_size()
-        assert resized_size > mini_size
-        assert view._art_max_size == resized_size
+        assert app.winfo_width() == 760 and app.winfo_height() == 520
+        assert app._audio_art_size() == mini_size == 90
+        assert view._art_max_size == mini_size
         assert max(
             max(frame.width(), frame.height()) for frame in view._art._frames
-        ) == resized_size
+        ) == mini_size
 
         app._exit_mini_mode()
         app.update_idletasks()
@@ -3656,8 +3657,8 @@ def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, mo
         assert app._audio_art_size() == normal_size
         assert view._art_max_size == normal_size
 
-        # With animated artwork off, the no-cover placeholder tile is smaller
-        # too and gets the same responsive sizing in every mode.
+        # With animated artwork off, the no-cover placeholder tile keeps the
+        # same fixed small size (120 normal, 90 mini) too.
         app.settings.show_audio_art = False
         app._refresh_video()
         app.update_idletasks()
@@ -3671,6 +3672,7 @@ def test_audio_artwork_placeholder_and_gif_are_smaller_in_mini_mode(tmp_path, mo
         app.update_idletasks()
         app.update()
         mini_size = app._audio_art_size()
+        assert mini_size == ART_SIZE_MINI == 90
         assert view._logo_image is not None
         assert view._logo_image.width() == mini_size
         assert view._logo_image.height() == mini_size
@@ -3780,7 +3782,131 @@ def test_mini_player_resize_bounds_and_persistence(tmp_path, monkeypatch):
         gc.unfreeze()
 
 
-def test_responsive_high_res_cover_artwork_in_all_player_modes(tmp_path, monkeypatch):
+def test_settings_mini_size_controls_and_live_apply(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import json
+
+    from aurorax.storage.settings import (
+        MINI_MAX_HEIGHT,
+        MINI_MAX_WIDTH,
+        MINI_MIN_HEIGHT,
+        MINI_MIN_WIDTH,
+        MINI_SIZE_PRESETS,
+        clamp_mini_size,
+    )
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.update_idletasks()
+        app.update()
+
+        # Settings shows the preset sizes, standard default, maximum and a
+        # custom choice; choosing a preset fills the width/height entries.
+        dlg = dialogs.SettingsDialog(app, settings=app.settings)
+        labels = list(dlg._mini_size_labels)
+        assert labels == [
+            "340×230 (standard)", "480×320", "640×420",
+            "800×560 (maximum)", "Custom…",
+        ]
+        assert dlg._mini_size_var.get() == "340×230 (standard)"
+        assert (dlg._mini_width_var.get(), dlg._mini_height_var.get()) == (
+            "340", "230",
+        )
+        assert dlg._mini_restore_button.cget("text") == "Restore 340×230"
+        dlg._on_mini_size_choice("640×420")
+        assert (dlg._mini_width_var.get(), dlg._mini_height_var.get()) == (
+            "640", "420",
+        )
+        dlg._ok()
+        assert (dlg.result["mini_width"], dlg.result["mini_height"]) == (640, 420)
+
+        # Typing a custom size switches to Custom… and values are clamped to
+        # the 340x230–800x560 bounds when applied.
+        dlg2 = dialogs.SettingsDialog(app, settings=app.settings)
+        dlg2._mini_width_var.set("9999")
+        dlg2._mini_height_var.set("10")
+        dlg2._on_mini_custom_edit()
+        assert dlg2._mini_size_var.get() == "Custom…"
+        dlg2._ok()
+        assert (dlg2.result["mini_width"], dlg2.result["mini_height"]) == (
+            MINI_MAX_WIDTH, MINI_MIN_HEIGHT,
+        )
+
+        # Restore standard returns to 340x230 and selects the standard preset.
+        dlg2._restore_standard_mini_size()
+        assert dlg2._mini_size_var.get() == "340×230 (standard)"
+        assert (dlg2._mini_width_var.get(), dlg2._mini_height_var.get()) == (
+            "340", "230",
+        )
+        dlg2._ok()
+        assert (dlg2.result["mini_width"], dlg2.result["mini_height"]) == (
+            MINI_MIN_WIDTH, MINI_MIN_HEIGHT,
+        )
+
+        # Applying a preset while mini mode is live resizes and re-centres the
+        # mini window immediately, and persists with settings.
+        app._toggle_mini_mode()
+        app.update_idletasks()
+        app.update()
+        assert (app.winfo_width(), app.winfo_height()) == (340, 230)
+        live = dialogs.SettingsDialog(app, settings=app.settings)
+        live._on_mini_size_choice("640×420")
+        live._ok()
+        app._apply_settings_changes(live.result)
+        app.update_idletasks()
+        app.update()
+        assert (app.settings.mini_width, app.settings.mini_height) == (640, 420)
+        assert (app.winfo_width(), app.winfo_height()) == (640, 420)
+        assert app.winfo_x() >= 0 and app.winfo_y() >= 0
+        assert app._settings_store.save() is True
+        stored = json.loads(app._settings_store.path.read_text(encoding="utf-8"))
+        assert (stored["mini_width"], stored["mini_height"]) == (640, 420)
+
+        # Oversized choices are clamped screen-aware on apply.
+        expected = clamp_mini_size(
+            9999, 9999,
+            screen_w=app.winfo_screenwidth(), screen_h=app.winfo_screenheight(),
+        )
+        oversized = dialogs.SettingsDialog(app, settings=app.settings)
+        oversized._mini_width_var.set("9999")
+        oversized._mini_height_var.set("9999")
+        oversized._on_mini_custom_edit()
+        oversized._ok()
+        app._apply_settings_changes(oversized.result)
+        app.update_idletasks()
+        app.update()
+        assert (app.settings.mini_width, app.settings.mini_height) == expected
+        assert (app.winfo_width(), app.winfo_height()) == expected
+
+        # An arbitrary persisted custom size appears as the current choice and
+        # survives a dialog round-trip.
+        app.settings.mini_width, app.settings.mini_height = 512, 384
+        dlg3 = dialogs.SettingsDialog(app, settings=app.settings)
+        assert dlg3._mini_size_var.get() == "512×384 (current)"
+        dlg3._ok()
+        assert (dlg3.result["mini_width"], dlg3.result["mini_height"]) == (512, 384)
+        assert MINI_SIZE_PRESETS[-1] == (MINI_MAX_WIDTH, MINI_MAX_HEIGHT)
+
+        app._exit_mini_mode()
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
+def test_stage_cover_artwork_fills_and_crops_in_all_player_modes(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")
     pytest.importorskip("customtkinter")
@@ -3794,7 +3920,7 @@ def test_responsive_high_res_cover_artwork_in_all_player_modes(tmp_path, monkeyp
 
     from aurorax.core.models import MediaItem, MediaKind, PlaybackStatus
     from aurorax.ui.main_window import App
-    from aurorax.ui.video_view import art_size_for_stage
+    from aurorax.ui.video_view import ART_SIZE_MINI, ART_SIZE_NORMAL, cover_size_for_stage
 
     try:
         app = App(headless=True)
@@ -3811,6 +3937,16 @@ def test_responsive_high_res_cover_artwork_in_all_player_modes(tmp_path, monkeyp
         Image.new("RGB", (1400, 1400), (32, 96, 168)).save(cover)
         cover_bytes = cover.read_bytes()
 
+        def pump_until(predicate, timeout=3.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                app.update_idletasks()
+                app.update()
+                if predicate():
+                    return True
+                time.sleep(0.01)
+            return predicate()
+
         track = replace(
             MediaItem.from_uri(
                 "/music/Album Track.mp3", "Album Track", kind=MediaKind.AUDIO,
@@ -3826,18 +3962,20 @@ def test_responsive_high_res_cover_artwork_in_all_player_modes(tmp_path, monkeyp
         app.update()
 
         view = app.video_view
-        normal_size = app._audio_art_size()
-        assert normal_size == art_size_for_stage(
-            view.winfo_width(), view.winfo_height(),
-        )
-        assert 140 <= normal_size <= 420
+        assert app._audio_art_size() == ART_SIZE_NORMAL == 120
+        stage_w, stage_h = app._stage_cover_size()
+        assert (stage_w, stage_h) == (view.winfo_width(), view.winfo_height())
+        assert stage_w > ART_SIZE_NORMAL and stage_h > ART_SIZE_NORMAL
         assert view._logo_image is not None
-        assert view._logo_image.width() == normal_size
-        assert view._logo_image.height() == normal_size
+        assert view._logo_image.width() == stage_w
+        assert view._logo_image.height() == stage_h
+        assert view._logo_fill is True
+        assert int(view._logo_label.place_info().get("relwidth", 0)) == 1
         assert view._art_visible is False
+        assert cover.read_bytes() == cover_bytes
 
-        # A cached 1024 px remote source is reused intact and rendered at the
-        # larger target size instead of being downsampled to an old 160 px cap.
+        # A cached 1024 px remote source is reused intact (not modified) and
+        # cropped to fill the stage instead of being downsampled into a square.
         url = "https://example.com/art/hi-res-cover.png"
         cached = app.logos._path_for(url)
         cached.parent.mkdir(parents=True, exist_ok=True)
@@ -3855,60 +3993,73 @@ def test_responsive_high_res_cover_artwork_in_all_player_modes(tmp_path, monkeyp
         app.controller._notify()
         app.update_idletasks()
         app.update()
-        assert view._logo_image.width() == normal_size
-        assert view._logo_image.height() == normal_size
+        assert view._logo_image.width() == stage_w
+        assert view._logo_image.height() == stage_h
         assert cached.read_bytes() == cached_bytes
         with Image.open(cached) as cached_image:
             assert cached_image.size == (1024, 512)
 
         app._toggle_mini_mode()
-        app.update_idletasks()
-        app.update()
-        mini_size = app._audio_art_size()
-        assert mini_size == art_size_for_stage(
-            view.winfo_width(), view.winfo_height(), mini=True,
+        assert pump_until(
+            lambda: view._logo_image is not None
+            and (view._logo_image.width(), view._logo_image.height())
+            == app._stage_cover_size()
         )
-        assert 96 <= mini_size < normal_size
-        assert view._logo_image.width() == mini_size
-        assert view._logo_image.height() == mini_size
+        assert app._audio_art_size() == ART_SIZE_MINI == 90
+        mini_w, mini_h = app._stage_cover_size()
+        assert (mini_w, mini_h) == (view.winfo_width(), view.winfo_height())
+        assert mini_w < stage_w and mini_h < stage_h
+        assert view._logo_image.width() == mini_w
+        assert view._logo_image.height() == mini_h
 
-        app.geometry("800x600+60+60")
-        app.update_idletasks()
-        app.update()
-        resized_size = app._audio_art_size()
-        for _ in range(60):
-            app.update_idletasks()
-            app.update()
-            if view._logo_image.width() == resized_size:
-                break
-            time.sleep(0.01)
-        assert resized_size > mini_size
-        assert view._logo_image.width() == resized_size
-        assert view._logo_image.height() == resized_size
+        # Dragging the mini player larger (still within 800x560) grows the
+        # cover to fill the new stage.
+        app.geometry("760x520+60+60")
+        assert pump_until(
+            lambda: view._logo_image is not None
+            and view._logo_image.width() == view.winfo_width()
+            and view._logo_image.height() == view.winfo_height()
+            and view.winfo_width() > mini_w
+        )
+        resized_w, resized_h = app._stage_cover_size()
+        assert resized_w > mini_w and resized_h > mini_h
+        assert view._logo_image.width() == resized_w
+        assert view._logo_image.height() == resized_h
 
         app._exit_mini_mode()
         app.update_idletasks()
         app.update()
-        assert app._audio_art_size() == normal_size
-        assert view._logo_image.width() == normal_size
+        assert app._audio_art_size() == ART_SIZE_NORMAL
+        assert pump_until(
+            lambda: view._logo_image.width() == app._stage_cover_size()[0]
+            and view._logo_image.height() == app._stage_cover_size()[1]
+        )
 
         app._toggle_player_fullscreen()
         app.update_idletasks()
         app.update()
-        fullscreen_size = app._audio_art_size()
-        assert fullscreen_size == art_size_for_stage(
+        assert pump_until(
+            lambda: view._logo_image.width() == app._stage_cover_size()[0]
+            and view._logo_image.height() == app._stage_cover_size()[1]
+        )
+        full_w, full_h = app._stage_cover_size()
+        assert (full_w, full_h) == cover_size_for_stage(
             view.winfo_width(), view.winfo_height(), fullscreen=True,
         )
-        assert fullscreen_size >= 240 and fullscreen_size > normal_size
-        assert view._logo_image.width() == fullscreen_size
-        assert view._logo_image.height() == fullscreen_size
+        assert full_w >= stage_w and full_h >= stage_h
+        assert view._logo_image.width() == full_w
+        assert view._logo_image.height() == full_h
+        assert app._audio_art_size() == ART_SIZE_NORMAL == 120
         assert cover.read_bytes() == cover_bytes
 
         app._exit_player_fullscreen()
         app.update_idletasks()
         app.update()
-        assert app._audio_art_size() == normal_size
-        assert view._logo_image.width() == normal_size
+        assert app._audio_art_size() == ART_SIZE_NORMAL
+        assert pump_until(
+            lambda: view._logo_image.width() == app._stage_cover_size()[0]
+            and view._logo_image.height() == app._stage_cover_size()[1]
+        )
     finally:
         app._on_close()
         gc.unfreeze()
@@ -3995,7 +4146,7 @@ def test_audio_convert_dialog_defaults_and_format_switching(tmp_path, monkeypatc
         gc.unfreeze()
 
 
-def test_context_menu_file_picker_and_stage_audio_conversion(tmp_path, monkeypatch):
+def test_context_menu_audio_conversion_without_file_picker(tmp_path, monkeypatch):
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         pytest.skip("needs a display; run via xvfb-run -a pytest")
     pytest.importorskip("customtkinter")
@@ -4004,7 +4155,6 @@ def test_context_menu_file_picker_and_stage_audio_conversion(tmp_path, monkeypat
     monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
     import time
     from pathlib import Path
-    from tkinter import filedialog
     from types import SimpleNamespace
 
     import customtkinter as ctk
@@ -4037,6 +4187,14 @@ def test_context_menu_file_picker_and_stage_audio_conversion(tmp_path, monkeypat
         monkeypatch.setattr(
             "aurorax.ui.main_window.ffmpeg_executable",
             lambda: "/usr/bin/ffmpeg",
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.source_thumbnail_bytes",
+            lambda *_args, **_kwargs: None,
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.fetch_thumbnail",
+            lambda _uri: None,
         )
         app.update_idletasks()
         app.update()
@@ -4111,23 +4269,28 @@ def test_context_menu_file_picker_and_stage_audio_conversion(tmp_path, monkeypat
                 if button.cget("text") == label
             ).invoke()
 
+        # The standalone video-file picker was removed from the app and menus.
+        assert not hasattr(app, "_choose_video_to_convert")
+        lv = app.playlist_panel.list_view
+        assert not hasattr(lv, "on_choose_video_file")
+
         items = (
             MediaItem.from_path(first_video),
             MediaItem.from_path(audio_file),
             MediaItem.from_path(second_video),
         )
-        lv = app.playlist_panel.list_view
         lv.set_items(items)
         app.update_idletasks()
         app.update()
 
-        # Single local video: context menu offers conversion, dialog defaults
-        # to MP3 192 kbps, and output lands in Downloads/Audio.
+        # Single local video: context menu offers conversion (never a file
+        # picker), dialog defaults to MP3 192 kbps, output lands in
+        # Downloads/Audio.
         lv.set_selected_indices([0])
         lv._on_right_click(SimpleNamespace(x=120, y=22, x_root=20, y_root=20))
         labels = labels_in(captured[-1])
         assert "Convert to audio…" in labels
-        assert "Choose video file to convert…" in labels
+        assert not any("video file" in label.lower() for label in labels)
         click(captured[-1], "Convert to audio…")
         assert wait_for(lambda: len(converted) == 1 and not app._audio_jobs)
         assert shown_dialogs == [(
@@ -4156,11 +4319,12 @@ def test_context_menu_file_picker_and_stage_audio_conversion(tmp_path, monkeypat
         assert converted[1]["output"].read_bytes() == b"converted:source-video-one"
 
         # Mixed batch: only local videos are counted/queued; audio items are
-        # ignored while the menu still offers the file picker.
+        # ignored while the menu offers conversion for the selected videos.
         lv.set_selected_indices([0, 1, 2])
         lv._on_right_click(SimpleNamespace(x=120, y=22, x_root=20, y_root=20))
         labels = labels_in(captured[-1])
         assert "Convert 2 videos to audio…" in labels
+        assert not any("video file" in label.lower() for label in labels)
         click(captured[-1], "Convert 2 videos to audio…")
         assert wait_for(
             lambda: len(converted) == 4 and not app._audio_jobs
@@ -4172,55 +4336,41 @@ def test_context_menu_file_picker_and_stage_audio_conversion(tmp_path, monkeypat
         assert first_video.read_bytes() == b"source-video-one"
         assert second_video.read_bytes() == b"source-video-two"
 
+        # An audio-only selection offers no conversion entries.
         lv.set_selected_indices([1])
         lv._on_right_click(SimpleNamespace(x=120, y=66, x_root=20, y_root=20))
         labels = labels_in(captured[-1])
-        assert not any(label.startswith("Convert") and "video file" not in label
-                       for label in labels)
-        assert "Choose video file to convert…" in labels
+        assert not any(label.startswith("Convert") for label in labels)
+        assert not any("video file" in label.lower() for label in labels)
 
-        # Empty list right-click and the file picker accept only real videos.
+        # Empty list right-click opens no menu at all.
         lv.set_selected_indices(())
+        before = len(captured)
         lv._on_right_click(SimpleNamespace(x=120, y=900, x_root=20, y_root=20))
-        assert labels_in(captured[-1]) == ["Choose video file to convert…"]
-        missing = media_dir / "missing.mp4"
-        monkeypatch.setattr(
-            filedialog, "askopenfilenames",
-            lambda **_kw: [str(first_video), str(audio_file), str(missing)],
-        )
-        click(captured[-1], "Choose video file to convert…")
-        assert wait_for(lambda: len(converted) == 5 and not app._audio_jobs)
-        assert converted[4]["output"] == (
-            downloads / "Audio" / "Holiday Clip (4).mp3"
-        )
-        assert len(shown_dialogs) == 4
+        assert len(captured) == before
 
-        # Cancelling the picker or the dialog converts nothing.
-        monkeypatch.setattr(
-            filedialog, "askopenfilenames", lambda **_kw: (),
-        )
-        app._choose_video_to_convert()
-        assert len(converted) == 5 and len(shown_dialogs) == 4
+        # Cancelling the options dialog converts nothing.
         monkeypatch.setattr(
             dialogs.AudioConvertDialog, "show",
             lambda dialog: dialog.destroy(),
         )
         app._convert_items_to_audio((MediaItem.from_path(first_video),))
-        assert len(converted) == 5 and not app._audio_jobs
-
-        # Right-clicking the player stage converts the currently loaded local
-        # video, and shows only the picker for a non-video item.
-        app.controller.queue.load([MediaItem.from_path(first_video)])
-        app.video_view._on_context_click(SimpleNamespace(x_root=33, y_root=44))
-        assert "Convert to audio…" in labels_in(captured[-1])
-        assert "Choose video file to convert…" in labels_in(captured[-1])
+        assert len(converted) == 4 and not app._audio_jobs
         monkeypatch.setattr(
             dialogs.AudioConvertDialog, "show", fake_dialog_show,
         )
+
+        # Right-clicking the player stage converts the currently loaded local
+        # video, and shows no menu for a non-video item.
+        app.controller.queue.load([MediaItem.from_path(first_video)])
+        app.video_view._on_context_click(SimpleNamespace(x_root=33, y_root=44))
+        labels = labels_in(captured[-1])
+        assert "Convert to audio…" in labels
+        assert not any("video file" in label.lower() for label in labels)
         click(captured[-1], "Convert to audio…")
-        assert wait_for(lambda: len(converted) == 6 and not app._audio_jobs)
-        assert converted[5]["output"] == (
-            downloads / "Audio" / "Holiday Clip (5).mp3"
+        assert wait_for(lambda: len(converted) == 5 and not app._audio_jobs)
+        assert converted[4]["output"] == (
+            downloads / "Audio" / "Holiday Clip (4).mp3"
         )
 
         app.controller.queue.load([
@@ -4228,8 +4378,9 @@ def test_context_menu_file_picker_and_stage_audio_conversion(tmp_path, monkeypat
                 "/music/song.mp3", "Song", kind=MediaKind.AUDIO,
             )
         ])
+        before = len(captured)
         app.video_view._on_context_click(SimpleNamespace(x_root=33, y_root=44))
-        assert labels_in(captured[-1]) == ["Choose video file to convert…"]
+        assert len(captured) == before
     finally:
         app._on_close()
         gc.unfreeze()
@@ -4327,6 +4478,14 @@ def test_downloads_panel_and_youtube_result_audio_conversion(tmp_path, monkeypat
 
         monkeypatch.setattr(
             "aurorax.ui.main_window.convert_to_audio", fake_convert,
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.source_thumbnail_bytes",
+            lambda *_args, **_kwargs: None,
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.fetch_thumbnail",
+            lambda _uri: None,
         )
         downloads_panel = app._ensure_panel("Downloads")
         downloads_panel.refresh()
@@ -4488,6 +4647,181 @@ def test_downloads_panel_and_youtube_result_audio_conversion(tmp_path, monkeypat
         gc.unfreeze()
 
 
+def test_audio_conversion_progress_thumbnail_and_cached_cover(tmp_path, monkeypatch):
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        pytest.skip("needs a display; run via xvfb-run -a pytest")
+    pytest.importorskip("customtkinter")
+    pytest.importorskip("mpv")
+
+    monkeypatch.setenv("AURORAX_HOME", str(tmp_path))
+    import io
+    import time
+    import threading
+    from pathlib import Path
+
+    from PIL import Image
+
+    from aurorax.core.models import MediaItem, PlaybackStatus
+    from aurorax.services import audio_convert
+    from aurorax.services.thumbnails import cached_thumbnail
+    from aurorax.ui import dialogs
+    from aurorax.ui.main_window import App
+
+    try:
+        app = App(headless=True)
+    except Exception as exc:
+        if "libmpv" in str(exc) or "mpv could not be started" in str(exc):
+            pytest.skip(f"libmpv is not available: {exc}")
+        raise
+    try:
+        app.settings.confirm_exit = False
+        app.settings.show_audio_art = True
+        downloads = tmp_path / "downloads"
+        downloads.mkdir()
+        app.settings.download_dir = str(downloads)
+        media = tmp_path / "media"
+        media.mkdir()
+        source_video = media / "Trip Clip.mp4"
+        source_bytes = b"original-source-video"
+        source_video.write_bytes(source_bytes)
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (320, 180), (18, 110, 190)).save(buffer, format="PNG")
+        thumbnail_bytes = buffer.getvalue()
+        thumb_sources = []
+
+        def fake_source_thumbnail(item, **_kwargs):
+            thumb_sources.append(item.uri)
+            return thumbnail_bytes
+
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.ffmpeg_executable",
+            lambda: "/usr/bin/ffmpeg",
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.source_thumbnail_bytes",
+            fake_source_thumbnail,
+        )
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.fetch_thumbnail",
+            lambda _uri: None,
+        )
+
+        def fake_show(dialog):
+            dialog.destroy()
+            return {"format": "mp3", "bitrate": 192}
+
+        monkeypatch.setattr(dialogs.AudioConvertDialog, "show", fake_show)
+        errors = []
+        monkeypatch.setattr(
+            dialogs, "show_error",
+            lambda _parent, title, message: errors.append((title, message)),
+        )
+
+        release = threading.Event()
+
+        def fake_convert(
+            source, output_dir, audio_format="mp3", bitrate=192, *,
+            on_progress=None, control=None, output_stem=None,
+        ):
+            if on_progress is not None:
+                on_progress(35.0)
+            release.wait(5.0)
+            fmt = audio_convert.format_for(audio_format)
+            output_dir = Path(output_dir)
+            output_dir.mkdir(parents=True, exist_ok=True)
+            out = audio_convert.unique_output_path(
+                output_dir, output_stem or Path(source).stem, fmt.extension,
+            )
+            out.write_bytes(b"converted-audio")
+            if on_progress is not None:
+                on_progress(100.0)
+            return out
+
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.convert_to_audio", fake_convert,
+        )
+        app.update_idletasks()
+        app.update()
+
+        def pump_until(predicate, timeout=5.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                app.tasks._poll()
+                app.update_idletasks()
+                app.update()
+                if predicate():
+                    return True
+                time.sleep(0.01)
+            return predicate()
+
+        item = MediaItem.from_path(source_video)
+        app._convert_items_to_audio((item,))
+        assert pump_until(
+            lambda: app._audio_jobs
+            and any(job.get("thumbnail") is not None for job in app._audio_jobs.values())
+        )
+        assert thumb_sources == [str(source_video)]
+        assert source_video.read_bytes() == source_bytes
+
+        # Creating the Downloads panel lazily while conversion is active picks
+        # up the existing conversion job with its thumbnail, percentage and
+        # pause/cancel controls.
+        panel = app._ensure_panel("Downloads")
+        job_id = app._audio_active
+        assert job_id in panel._progress_rows
+        row = panel._progress_rows[job_id]
+        assert row["thumb"] is not None
+        assert row["detail"] is not None
+        assert "MP3 192 kbps" in row["detail"].cget("text")
+        assert row["pause_btn"] is not None and row["cancel_btn"] is not None
+        assert pump_until(lambda: row["pct"].cget("text") == "35%")
+
+        release.set()
+        out_path = downloads / "Audio" / "Trip Clip.mp3"
+        assert pump_until(
+            lambda: not app._audio_jobs and out_path.is_file()
+            and cached_thumbnail(out_path.name) is not None
+        )
+        assert not app._audio_queue
+        assert errors == []
+        assert out_path.read_bytes() == b"converted-audio"
+        assert source_video.read_bytes() == source_bytes
+        cached = cached_thumbnail(out_path.name)
+        with Image.open(cached) as thumb:
+            assert thumb.size == (320, 180)
+        assert job_id not in panel._progress_rows
+
+        # Downloads rows and lists/player find the cached cover by output name.
+        panel.refresh()
+        converted = next(
+            row for row in panel.list_view.items
+            if row.uri == str(out_path)
+        )
+        assert converted.group == "Audio"
+        assert Path(converted.logo) == cached
+        assert app.logos.has_artwork(converted) is True
+        logo = app.logos.photo(converted, 24)
+        assert (logo.width(), logo.height()) == (24, 24)
+
+        app.controller.queue.load([converted])
+        app.controller._status = PlaybackStatus.PLAYING
+        app.controller._audio_only = True
+        app.controller._current_has_video = False
+        app.controller._notify()
+        view = app.video_view
+        assert pump_until(
+            lambda: view._logo_image is not None
+            and (view._logo_image.width(), view._logo_image.height())
+            == app._stage_cover_size()
+        )
+        assert view._logo_fill is True
+        assert view._art_visible is False
+    finally:
+        app._on_close()
+        gc.unfreeze()
+
+
 def test_audio_conversion_errors_for_missing_tools_and_invalid_input(
     tmp_path, monkeypatch,
 ):
@@ -4536,6 +4870,10 @@ def test_audio_conversion_errors_for_missing_tools_and_invalid_input(
             return {"format": "mp3", "bitrate": 192}
 
         monkeypatch.setattr(dialogs.AudioConvertDialog, "show", fake_show)
+        monkeypatch.setattr(
+            "aurorax.ui.main_window.source_thumbnail_bytes",
+            lambda *_args, **_kwargs: None,
+        )
 
         # ffmpeg missing: clear error before the format dialog or queue opens.
         monkeypatch.setattr(

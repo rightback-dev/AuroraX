@@ -10,7 +10,17 @@ from typing import Any, Sequence
 import customtkinter as ctk
 
 from aurorax import __version__, config
-from aurorax.storage.settings import YT_QUALITIES
+from aurorax.storage.settings import (
+    MINI_HEIGHT_DEFAULT,
+    MINI_MAX_HEIGHT,
+    MINI_MAX_WIDTH,
+    MINI_MIN_HEIGHT,
+    MINI_MIN_WIDTH,
+    MINI_SIZE_PRESETS,
+    MINI_WIDTH_DEFAULT,
+    YT_QUALITIES,
+    clamp_mini_size,
+)
 from aurorax.ui import icons, theme
 from aurorax.ui.widgets import styled_entry
 
@@ -810,8 +820,87 @@ class SettingsDialog(_ModalDialog):
             opacity_labels, current_opacity, last=True,
         )
 
+        # ---------------------------------------------------------- Mini player
+        card = self._section(scroll, 8, "Mini player")
+        self._mini_size_labels: dict[str, tuple[int, int] | None] = {}
+        mini_labels: list[str] = []
+        for width, height in MINI_SIZE_PRESETS:
+            label = f"{width}×{height}"
+            if (width, height) == (MINI_WIDTH_DEFAULT, MINI_HEIGHT_DEFAULT):
+                label += " (standard)"
+            elif (width, height) == (MINI_MAX_WIDTH, MINI_MAX_HEIGHT):
+                label += " (maximum)"
+            self._mini_size_labels[label] = (width, height)
+            mini_labels.append(label)
+        current_mini = (int(settings.mini_width), int(settings.mini_height))
+        current_mini_label = next(
+            (
+                label for label, size in self._mini_size_labels.items()
+                if size == current_mini
+            ),
+            None,
+        )
+        if current_mini_label is None:
+            current_mini_label = f"{current_mini[0]}×{current_mini[1]} (current)"
+            self._mini_size_labels[current_mini_label] = current_mini
+            mini_labels.append(current_mini_label)
+        self._mini_custom_label = "Custom…"
+        self._mini_size_labels[self._mini_custom_label] = None
+        mini_labels.append(self._mini_custom_label)
+        self._mini_size_var = self._choice_row(
+            card, 0, "Mini player size",
+            f"Window size for the compact mini player ({MINI_MIN_WIDTH}×{MINI_MIN_HEIGHT}–"
+            f"{MINI_MAX_WIDTH}×{MINI_MAX_HEIGHT}). Applies immediately while mini mode is open.",
+            mini_labels, current_mini_label,
+            command=self._on_mini_size_choice,
+        )
+        self._mini_preset_var = self._mini_size_var
+
+        self._row_text(
+            card, 2, "Custom size",
+            "Width and height in pixels; values are clamped to the allowed range.",
+            wrap=205,
+        )
+        custom_row = ctk.CTkFrame(card, fg_color="transparent")
+        custom_row.grid(row=2, column=1, sticky="e", padx=(0, 14))
+        self._mini_width_var = ctk.StringVar(value=str(current_mini[0]))
+        self._mini_height_var = ctk.StringVar(value=str(current_mini[1]))
+        self._mini_width_entry = styled_entry(
+            custom_row, textvariable=self._mini_width_var,
+            width=62, height=30, font_size=10,
+        )
+        self._mini_width_entry.pack(side="left")
+        ctk.CTkLabel(
+            custom_row, text="×", width=16, font=theme.font(11, "bold"),
+            text_color=theme.TEXT_MUTED,
+        ).pack(side="left", padx=2)
+        self._mini_height_entry = styled_entry(
+            custom_row, textvariable=self._mini_height_var,
+            width=62, height=30, font_size=10,
+        )
+        self._mini_height_entry.pack(side="left")
+        for entry in (self._mini_width_entry, self._mini_height_entry):
+            entry.bind("<KeyRelease>", self._on_mini_custom_edit, add="+")
+            entry.bind("<FocusIn>", self._on_mini_custom_focus, add="+")
+        self._divider(card, 3)
+
+        self._row_text(
+            card, 4, "Restore standard size",
+            f"Return the mini player to {MINI_WIDTH_DEFAULT}×{MINI_HEIGHT_DEFAULT}.",
+            wrap=235,
+        )
+        self._mini_restore_button = ctk.CTkButton(
+            card, text=f"Restore {MINI_WIDTH_DEFAULT}×{MINI_HEIGHT_DEFAULT}",
+            width=128, height=32, corner_radius=9, border_spacing=0,
+            font=theme.font(10), fg_color=theme.SURFACE_3,
+            hover_color=theme.BORDER, text_color=theme.TEXT,
+            command=self._restore_standard_mini_size,
+        )
+        self._mini_restore_button.grid(row=4, column=1, sticky="e", padx=(0, 14))
+        self._mini_standard_button = self._mini_restore_button
+
         # -------------------------------------------------- Window & behaviour
-        card = self._section(scroll, 8, "Window & behaviour")
+        card = self._section(scroll, 10, "Window & behaviour")
         self._topmost_var = ctk.BooleanVar(value=bool(settings.always_on_top))
         self._toggle_row(
             card, 0, "Always on top",
@@ -863,7 +952,7 @@ class SettingsDialog(_ModalDialog):
         )
 
         # ------------------------------------------------------------- Downloads
-        card = self._section(scroll, 10, "Downloads")
+        card = self._section(scroll, 12, "Downloads")
         self._download_dir_var = ctk.StringVar(value=str(settings.effective_download_dir))
         self._row_text(
             card, 0, "Download folder",
@@ -897,7 +986,7 @@ class SettingsDialog(_ModalDialog):
         )
 
         # ---------------------------------------------------------------- About
-        card = self._section(scroll, 12, "About")
+        card = self._section(scroll, 14, "About")
         about = ctk.CTkFrame(card, fg_color="transparent")
         about.grid(row=0, column=0, sticky="ew", padx=14, pady=12)
         about.grid_columnconfigure(0, weight=1)
@@ -983,9 +1072,77 @@ class SettingsDialog(_ModalDialog):
             self._divider(parent, row + 1)
         return switch
 
+    def _on_mini_size_choice(self, label: str) -> None:
+        try:
+            if self._mini_size_var.get() != label:
+                self._mini_size_var.set(label)
+        except tk.TclError:
+            pass
+        size = self._mini_size_labels.get(label)
+        if size is None:
+            try:
+                self._mini_width_entry.focus_set()
+            except tk.TclError:
+                pass
+            return
+        width, height = size
+        self._set_mini_entries(width, height)
+
+    def _set_mini_entries(self, width: int, height: int) -> None:
+        self._mini_width_var.set(str(int(width)))
+        self._mini_height_var.set(str(int(height)))
+
+    def _on_mini_custom_focus(self, _event=None) -> None:
+        self._select_mini_custom()
+
+    def _on_mini_custom_edit(self, _event=None) -> None:
+        self._select_mini_custom()
+
+    def _select_mini_custom(self) -> None:
+        try:
+            if self._mini_size_var.get() != self._mini_custom_label:
+                self._mini_size_var.set(self._mini_custom_label)
+        except tk.TclError:
+            pass
+
+    def _restore_standard_mini_size(self) -> None:
+        self._set_mini_entries(MINI_WIDTH_DEFAULT, MINI_HEIGHT_DEFAULT)
+        try:
+            self._mini_size_var.set(
+                next(
+                    label for label, size in self._mini_size_labels.items()
+                    if size == (MINI_WIDTH_DEFAULT, MINI_HEIGHT_DEFAULT)
+                )
+            )
+        except (StopIteration, tk.TclError):
+            pass
+
+    def _mini_size_from_dialog(self) -> tuple[int, int]:
+        """Current dialog choice, clamped to the mini-player bounds."""
+        label = self._mini_size_var.get()
+        if label in self._mini_size_labels:
+            size = self._mini_size_labels[label]
+            if size is not None:
+                return clamp_mini_size(*size)
+        defaults = (
+            int(getattr(self._settings, "mini_width", MINI_WIDTH_DEFAULT)),
+            int(getattr(self._settings, "mini_height", MINI_HEIGHT_DEFAULT)),
+        )
+
+        def parse(variable, fallback: int) -> int:
+            try:
+                value = int(float(str(variable.get()).strip()))
+            except (TypeError, ValueError):
+                return fallback
+            return value
+
+        width = parse(self._mini_width_var, defaults[0])
+        height = parse(self._mini_height_var, defaults[1])
+        return clamp_mini_size(width, height)
+
     def _choice_row(self, parent, row: int, title: str, description: str,
                     labels: list[str], current: str, *, last: bool = False,
-                    width: int = 108):
+                    width: int = 108, command=None):
         self._row_text(parent, row, title, description, wrap=210)
         var = ctk.StringVar(value=current)
         menu = ctk.CTkOptionMenu(
@@ -995,6 +1152,7 @@ class SettingsDialog(_ModalDialog):
             button_hover_color=theme.SURFACE_2, text_color=theme.TEXT,
             dropdown_fg_color=theme.SURFACE_2, dropdown_hover_color=theme.SURFACE_3,
             dropdown_text_color=theme.TEXT, dynamic_resizing=False,
+            command=command,
         )
         menu.grid(row=row, column=1, sticky="e", padx=(0, 14))
         if not last:
@@ -1043,8 +1201,11 @@ class SettingsDialog(_ModalDialog):
             self._download_dir_var.set(chosen)
 
     def _ok(self) -> None:
+        mini_width, mini_height = self._mini_size_from_dialog()
         self._finish({
             "download_dir": self._download_dir_var.get().strip(),
+            "mini_width": mini_width,
+            "mini_height": mini_height,
             "download_quality": self._dl_quality_labels.get(
                 self._dl_quality_var.get(), "ask"
             ),
